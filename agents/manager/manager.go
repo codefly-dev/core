@@ -157,8 +157,10 @@ const AgentSourceEnv = "CODEFLY_AGENT_SOURCE"
 // AgentSourceLocal returns true when the agent loader should bypass
 // GitHub and resolve versions exclusively from the local agent
 // directory. See AgentSourceEnv.
+const localAgentSource = "local"
+
 func AgentSourceLocal() bool {
-	return strings.EqualFold(os.Getenv(AgentSourceEnv), "local")
+	return strings.EqualFold(os.Getenv(AgentSourceEnv), localAgentSource)
 }
 
 // FindLocalLatest scans the local agent directory for installed binaries
@@ -267,17 +269,20 @@ func SelectsLatest(version string) bool {
 // CODEFLY_AGENT_SOURCE=local (--local-agents) is how a dev checkout asks for
 // its own builds.
 func ResolveLatest(ctx context.Context, agent *resources.Agent) (string, error) {
+	if selected, err := selectedVersion(ctx, agent); selected || err != nil {
+		return localAgentSource, err
+	}
 	if !SelectsLatest(agent.Version) {
 		return "pinned", nil
 	}
 	w := wool.Get(ctx).In("agents.ResolveLatest", wool.Field("agent", agent.Identifier()))
 	if AgentSourceLocal() {
 		w.Trace("CODEFLY_AGENT_SOURCE=local — resolving from local agent dir")
-		return "local", FindLocalLatest(ctx, agent)
+		return localAgentSource, FindLocalLatest(ctx, agent)
 	}
 	if !resolvesFromGitHubRelease(agent) {
 		w.Trace("agent kind publishes no releases — resolving from local agent dir")
-		return "local", FindLocalLatest(ctx, agent)
+		return localAgentSource, FindLocalLatest(ctx, agent)
 	}
 	return PinToLatestRelease(ctx, agent)
 }
@@ -303,6 +308,9 @@ func resolvesFromGitHubRelease(agent *resources.Agent) bool {
 // agent developers iterate on locally-built binaries without needing
 // to cut a GitHub release.
 func PinToLatestRelease(ctx context.Context, agent *resources.Agent) (string, error) {
+	if selected, err := selectedVersion(ctx, agent); selected || err != nil {
+		return localAgentSource, err
+	}
 	w := wool.Get(ctx).In("agents.PinToLatestRelease", wool.Field("agent", agent.Identifier()))
 	// An omitted version is the latest selector's other spelling. Canonicalize
 	// it once here so nothing downstream — the proto validation behind
@@ -312,7 +320,7 @@ func PinToLatestRelease(ctx context.Context, agent *resources.Agent) (string, er
 	}
 	if AgentSourceLocal() {
 		w.Debug("CODEFLY_AGENT_SOURCE=local — resolving from local agent dir")
-		return "local", FindLocalLatest(ctx, agent)
+		return localAgentSource, FindLocalLatest(ctx, agent)
 	}
 	registration, err := resources.AgentKindRegistrationFor(agent.Kind)
 	if err != nil {
@@ -328,7 +336,7 @@ func PinToLatestRelease(ctx context.Context, agent *resources.Agent) (string, er
 	tag, err := latestReleaseTag(ctx, source.Owner, source.Repo)
 	if err != nil {
 		w.Debug("GitHub release lookup failed, trying local", wool.Field("error", err.Error()))
-		return "local", FindLocalLatest(ctx, agent)
+		return localAgentSource, FindLocalLatest(ctx, agent)
 	}
 	// TrimPrefix, not ReplaceAll: ReplaceAll("v","") stripped EVERY 'v' in the
 	// tag (e.g. v0.0.1-vault → 0.0.1-ault), corrupting the resolved version.

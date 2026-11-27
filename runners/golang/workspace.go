@@ -6,11 +6,13 @@ package golang
 // with-workspace=false asks the agent to ignore unrelated parent workspaces.
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/codefly-dev/core/localsource"
 	"golang.org/x/mod/modfile"
 )
 
@@ -116,4 +118,35 @@ func canonicalExistingDir(dir string) (string, error) {
 		return "", fmt.Errorf("%s is not a directory", resolved)
 	}
 	return filepath.Clean(resolved), nil
+}
+
+// nativeWorkspaceFile combines an attached project's workspace with explicitly
+// selected sibling modules. An ambient GOWORK never selects local source mode.
+func nativeWorkspaceFile(ctx context.Context, sourceDir string, owned *sourceGoWorkspace) (string, error) {
+	selection, err := localsource.FromEnv(ctx)
+	if err != nil {
+		return "", err
+	}
+	if selection == nil {
+		return workspaceFile(owned), nil
+	}
+	// Native processes inherit the parent environment's PWD and the Go tool
+	// resolves the child working directory through getcwd. Use that same
+	// physical path when declaring the workspace's main module.
+	physical, err := filepath.EvalSymlinks(sourceDir)
+	if err != nil {
+		return "", err
+	}
+	return selection.GoWorkspace(ctx, physical)
+}
+
+func requireNativeLocalSources(ctx context.Context, backend, source string) error {
+	selection, err := localsource.FromEnv(ctx)
+	if err != nil {
+		return err
+	}
+	if selection != nil {
+		return fmt.Errorf("%s Go runner for %s cannot build from selected local source branch %s; use the native Go runner", backend, source, selection.Branch)
+	}
+	return nil
 }

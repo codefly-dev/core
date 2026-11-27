@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/codefly-dev/core/localsource"
+
 	"buf.build/go/protovalidate"
 	"github.com/Masterminds/semver"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
@@ -492,6 +494,19 @@ func AgentBase(ctx context.Context) string {
 }
 
 func (p *Agent) Path(ctx context.Context) (string, error) {
+	return p.PathUnderBase(ctx, AgentBase(ctx))
+}
+
+// PathUnderBase locates an agent in a native, container or private bootstrap home.
+func (p *Agent) PathUnderBase(ctx context.Context, base string) (string, error) {
+	selection, err := localsource.FromEnv(ctx)
+	if err != nil {
+		return "", err
+	}
+	if selection != nil {
+		base = path.Join(base, "local-sources")
+	}
+
 	if _, err := p.Proto(); err != nil {
 		return "", err
 	}
@@ -502,7 +517,7 @@ func (p *Agent) Path(ctx context.Context) (string, error) {
 	if !registration.Operations.Load {
 		return "", fmt.Errorf("agent kind %s does not support load", p.Kind)
 	}
-	return path.Join(AgentBase(ctx), "agents", registration.InstallSubdirectory, p.Publisher, p.Name+"__"+p.Version), nil
+	return path.Join(base, "agents", registration.InstallSubdirectory, p.Publisher, p.Name+"__"+p.Version), nil
 }
 
 func (p *Agent) Patch() (*Agent, error) {

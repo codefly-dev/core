@@ -225,11 +225,14 @@ func RunFormula(ctx context.Context, sourceDir string, command []string, selecto
 	cmd.Dir = sourceDir
 	cmd.Env = os.Environ()
 	cmd.Env = append(cmd.Env, gitMaintenanceOffEnv(cmd.Env)...)
-	if ownsWorkspace {
-		cmd.Env = append(cmd.Env, "GOWORK="+workspace.workFile)
-	} else {
-		cmd.Env = append(cmd.Env, "GOWORK=off")
+	workFile, err := nativeWorkspaceFile(ctx, sourceDir, workspace)
+	if err != nil {
+		return erroredResponse(fmt.Sprintf("env-blocked (%s): %s", EnvErrorModuleBroken, err), err.Error()), nil
 	}
+	if workFile == "" {
+		workFile = "off"
+	}
+	cmd.Env = append(cmd.Env, "GOWORK="+workFile)
 	// `go test` runs each compiled test binary as its own child; killing
 	// just the `go` tool on ctx cancellation orphans them mid-test. Kill
 	// the whole process group — SIGTERM first, SIGKILL after a grace —

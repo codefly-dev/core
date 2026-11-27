@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -32,6 +34,27 @@ func TestParseGoModulesAndGraph(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, first.SHA256, second.SHA256)
 	require.Equal(t, first.Bom.GetSerialNumber(), second.Bom.GetSerialNumber())
+}
+
+func TestGolangInventoriesSelectedWorkspaceOffline(t *testing.T) {
+	t.Setenv("GOPROXY", "off")
+	t.Setenv("GOMODCACHE", t.TempDir())
+	t.Setenv("GOWORK", "off")
+	root := t.TempDir()
+	app := filepath.Join(root, "app")
+	lib := filepath.Join(root, "lib")
+	require.NoError(t, os.Mkdir(app, 0700))
+	require.NoError(t, os.Mkdir(lib, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(app, "go.mod"), []byte("module example.com/app\ngo 1.24.0\nrequire example.com/unpublished v1.0.0\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(lib, "go.mod"), []byte("module example.com/unpublished\ngo 1.24.0\n"), 0600))
+	work := filepath.Join(root, "go.work")
+	require.NoError(t, os.WriteFile(work, []byte("go 1.24.0\nuse ./app\nreplace example.com/unpublished => ./lib\n"), 0600))
+	_, err := Golang(t.Context(), app)
+	require.ErrorContains(t, err, "example.com/unpublished")
+	inventory, err := GolangWithOptions(t.Context(), app, GolangOptions{WorkspaceFile: work})
+	require.NoError(t, err)
+	require.Len(t, inventory.Bom.Components, 1)
+	require.Equal(t, "pkg:golang/example.com/unpublished@v1.0.0", inventory.Bom.Components[0].GetBomRef())
 }
 
 func TestManagedSyftArgsRemainHardenedWithUnboundedScratch(t *testing.T) {

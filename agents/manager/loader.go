@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	companionindex "github.com/codefly-dev/core/companions/index"
 	"io"
 	"log/slog"
 	"os"
@@ -20,6 +19,9 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	companionindex "github.com/codefly-dev/core/companions/index"
+	"github.com/codefly-dev/core/localsource"
 
 	"github.com/codefly-dev/core/agents"
 	"github.com/codefly-dev/core/callertoken"
@@ -71,6 +73,7 @@ type AgentConn struct {
 	group          *runnersbase.TrackedProcessGroup
 	artifactPath   string
 	artifactDigest string
+	localSource    bool
 	executableDir  string
 
 	// runtimeDir is the private per-spawn directory containing the agent's
@@ -123,6 +126,18 @@ func (c *AgentConn) CheckArtifact(ctx context.Context, agent *resources.Agent) e
 	digest, _, err := executableIdentity(ctx, path)
 	if err != nil {
 		return err
+	}
+	selection, err := localsource.FromEnv(ctx)
+	if err != nil {
+		return err
+	}
+	if (selection != nil) != c.localSource {
+		return fmt.Errorf("agent source mode changed for %s; reload the agent", agent.Unique())
+	}
+	if selection != nil {
+		if err = verifyLocalBuild(ctx, selection, agent, path, digest); err != nil {
+			return err
+		}
 	}
 	if digest != c.artifactDigest {
 		return fmt.Errorf("agent artifact changed for %s from %s to %s; clear this service's agent before loading its replacement", agent.Unique(), c.artifactDigest, digest)
@@ -804,8 +819,15 @@ func Load(ctx context.Context, p *resources.Agent, opts ...LoadOption) (*AgentCo
 	}
 
 	// Resolve binary: local cache → Nix flake → OCI registry → GitHub release.
+	selection, err := localsource.FromEnv(ctx)
+	if err != nil {
+		return nil, err
+	}
 	cachePath := bin
 	if _, err := exec.LookPath(bin); err != nil {
+		if selection != nil {
+			return nil, missingLocalAgent(selection, p)
+		}
 		pulled := false
 		// Try Nix store first (AGENT_NIX_FLAKE env var). Content-addressed,
 		// cross-platform, no manual version tag management.
@@ -852,7 +874,11 @@ func Load(ctx context.Context, p *resources.Agent, opts ...LoadOption) (*AgentCo
 	if err != nil {
 		return nil, err
 	}
-	if bin == cachePath && resolvesFromGitHubRelease(p) && registration.AutoDownload {
+	if selection != nil {
+		if err = verifyLocalBuild(ctx, selection, p, bin, artifactDigest); err != nil {
+			return nil, err
+		}
+	} else if bin == cachePath && resolvesFromGitHubRelease(p) && registration.AutoDownload {
 		artifactDigest, artifactInfo, err = admitCachedRelease(ctx, p, bin, artifactDigest, artifactInfo)
 		if err != nil {
 			return nil, err
@@ -865,7 +891,11 @@ func Load(ctx context.Context, p *resources.Agent, opts ...LoadOption) (*AgentCo
 			return nil, fmt.Errorf("%w: provider artifact verification failed: %v", ErrAgentAdmission, err)
 		}
 	}
-	return spawnAgent(ctx, bin, p.Unique(), string(p.Kind), artifactDigest, artifactInfo, verifiedProvider, cfg)
+	conn, err := spawnAgent(ctx, bin, p.Unique(), string(p.Kind), artifactDigest, artifactInfo, verifiedProvider, cfg)
+	if err == nil {
+		conn.localSource = selection != nil
+	}
+	return conn, err
 }
 
 // admitCachedRelease holds an executable found in the agent cache to the digest

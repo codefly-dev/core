@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/codefly-dev/core/localsource"
+
 	"github.com/codefly-dev/core/discovery"
 	"github.com/codefly-dev/core/shared"
 	"github.com/codefly-dev/core/wool"
@@ -254,12 +256,32 @@ type ServiceResolution struct {
 func (workspace *Workspace) ResolveModule(ctx context.Context, ref *ModuleReference) (*ModuleResolution, error) {
 	w := wool.Get(ctx).In("Workspace::ResolveModule", wool.NameField(ref.Name))
 
+	selection, err := localsource.FromEnv(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if selection != nil {
+		if ref.Source != "" {
+			return selectedModule(selection, ref)
+		}
+		// A local declaration has no published source. Ignore cached resolution overrides.
+		resolution, resolveErr := workspace.resolveModuleLocation(ctx, ref, nil)
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		if ref.PathOverride != nil {
+			if err = workspace.validateLocalSelection(selection, resolution.Dir); err != nil {
+				return nil, err
+			}
+		}
+		return resolution, nil
+	}
 	var directive *ModuleResolveDirective
 	if workspace.overlay != nil {
 		directive = workspace.overlay.Resolve[ref.Name]
 	}
 	if directive != nil {
-		if err := directive.validate(ref.Name); err != nil {
+		if err = directive.validate(ref.Name); err != nil {
 			return nil, w.Wrap(err)
 		}
 	}
@@ -706,4 +728,38 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, bool) {
 		return "", false
 	}
 	return strings.TrimSpace(string(out)), true
+}
+
+func selectedSourceDir(selection *localsource.Selection, repo, subdir string) (string, error) {
+	c, err := selection.Find(repo)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(c.Path, subdir)
+	if err = validateResolvedPathWithin(c.Path, dir); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+func selectedModule(selection *localsource.Selection, ref *ModuleReference) (*ModuleResolution, error) {
+	dir, err := selectedSourceDir(selection, ref.Source, ref.Module)
+	if err != nil {
+		return nil, fmt.Errorf("local module %s: %w", ref.Name, err)
+	}
+	return &ModuleResolution{Module: ref.Name, Kind: ResolutionWorktree, Dir: dir, Source: ref.Source, Ref: selection.Branch}, nil
+}
+
+// Explicit relative paths may address the invoking workspace or another selected
+// checkout. A path through a symlink must satisfy the same rule as a direct path.
+func (workspace *Workspace) validateLocalSelection(s *localsource.Selection, dir string) error {
+	if workspace.Dir() != "" && validateResolvedPathWithin(workspace.Dir(), dir) == nil {
+		return nil
+	}
+	for _, checkout := range s.Checkouts {
+		if validateResolvedPathWithin(checkout.Path, dir) == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("local source path %s is outside this workspace and the selected branch checkouts", dir)
 }

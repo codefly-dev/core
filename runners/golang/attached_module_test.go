@@ -8,6 +8,7 @@ import (
 )
 
 func TestAttachedNestedSourceKeepsItsRealGoModule(t *testing.T) {
+	t.Setenv("GOWORK", filepath.Join(t.TempDir(), "unrelated.go.work"))
 	ctx := t.Context()
 	fixture, err := filepath.Abs("testdata/attached")
 	if err != nil {

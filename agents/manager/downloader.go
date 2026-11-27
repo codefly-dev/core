@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codefly-dev/core/localsource"
+
 	"github.com/cheggaaa/pb/v3"
 	"github.com/codefly-dev/core/resources"
 	"github.com/codefly-dev/core/shared"
@@ -239,6 +241,13 @@ func installRecordedExecutable(staged, target, digest string) error {
 }
 
 func Download(ctx context.Context, p *resources.Agent) error {
+	selection, err := localsource.FromEnv(ctx)
+	if err != nil {
+		return err
+	}
+	if selection != nil {
+		return fmt.Errorf("cannot download %s in local source mode: build the selected checkout", p.Unique())
+	}
 	w := wool.Get(ctx).In("agents.Download", wool.Field("agent", p.Identifier()))
 	registration, err := resources.AgentKindRegistrationFor(p.Kind)
 	if err != nil {

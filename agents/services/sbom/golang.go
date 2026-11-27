@@ -25,6 +25,8 @@ type GolangOptions struct {
 	// UseWorkspace keeps the active go.work graph. It must be true when the
 	// package/build operation also used that Codefly-managed workspace.
 	UseWorkspace bool
+	// WorkspaceFile is the exact go.work selected by the build when known.
+	WorkspaceFile string
 }
 
 // Golang inventories the exact isolated module graph selected by go.mod/go.sum
@@ -56,7 +58,9 @@ func runGo(ctx context.Context, dir string, options GolangOptions, args ...strin
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = dir
 	cmd.Env = os.Environ()
-	if !options.UseWorkspace {
+	if options.WorkspaceFile != "" {
+		cmd.Env = append(cmd.Env, "GOWORK="+options.WorkspaceFile)
+	} else if !options.UseWorkspace {
 		cmd.Env = append(cmd.Env, "GOWORK=off")
 	}
 	var stdout, stderr bytes.Buffer

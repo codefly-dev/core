@@ -3,9 +3,14 @@ package golang
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/codefly-dev/core/localsource"
+	"github.com/codefly-dev/core/resources"
+	"github.com/stretchr/testify/require"
 )
 
 // writeRealGoWorkspace materializes independent modules whose imports resolve
@@ -186,4 +191,49 @@ func TestSourceOwnedWorkspaceDoesNotExecuteSiblingDependencyModules(t *testing.T
 	if got := strings.Join(workspace.packageTargets, " "); got != "./..." {
 		t.Fatalf("package targets = %q, want only attached source packages", got)
 	}
+}
+
+func TestNativeRunnerUsesSelectedSiblingWithWorkspaceDisabled(t *testing.T) {
+	root := t.TempDir()
+	app, dep := filepath.Join(root, "service"), filepath.Join(root, "library")
+	for _, dir := range []string{app, dep} {
+		require.NoError(t, os.Mkdir(dir, 0o700))
+		cmd := exec.CommandContext(t.Context(), "git", "-C", dir, "init", "-q")
+		require.NoError(t, cmd.Run())
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dep, "go.mod"), []byte("module github.com/example/lib\ngo 1.24.0\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dep, "lib.go"), []byte("package lib\nconst Value=\"selected\"\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(app, "go.mod"), []byte("module app\ngo 1.24.0\nrequire github.com/example/lib v1.2.3\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(app, "service_test.go"), []byte(`package app
+import ("testing"; "github.com/example/lib")
+func TestLocalValue(t *testing.T){if lib.Value!="selected"{t.Fatal(lib.Value)}}`), 0o600))
+	ctx := localsource.WithSelection(t.Context(), &localsource.Selection{Root: root, Checkouts: []localsource.Checkout{
+		{Repository: "example/app", Path: app}, {Repository: "example/lib", Path: dep},
+	}})
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOPROXY", "off")
+	t.Setenv("GONOPROXY", "none")
+	env, err := NewNativeGoRunner(ctx, app, ".")
+	require.NoError(t, err)
+	env.WithWorkspace(false)
+	require.NoError(t, env.Init(ctx))
+	t.Cleanup(func() { require.NoError(t, env.Shutdown(context.Background())) })
+	execution, err := RunGoTests(ctx, env, app, []*resources.EnvironmentVariable{resources.Env("GOWORK", "off")})
+	require.NotNil(t, execution)
+	require.NoError(t, err, execution.RawOutput)
+	require.EqualValues(t, 1, execution.Passed, execution.RawOutput)
+
+	result, err := RunFormula(ctx, app, nil, nil)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.GetCounts().GetPassed(), result.GetResult().GetMessage())
+}
+
+func TestIsolatedGoRunnersReportUnsupportedLocalSource(t *testing.T) {
+	dir := t.TempDir()
+	ctx := localsource.WithSelection(t.Context(), &localsource.Selection{Root: dir, Branch: "feature/local"})
+	_, err := NewNixGoRunner(ctx, dir, "assistant")
+	require.ErrorContains(t, err, "Nix Go runner for "+filepath.Join(dir, "assistant"))
+	_, err = NewDockerGoRunner(ctx, nil, dir, "assistant", "directory")
+	require.ErrorContains(t, err, "Docker Go runner for "+filepath.Join(dir, "assistant"))
+	require.ErrorContains(t, err, "feature/local")
 }

@@ -325,9 +325,7 @@ func RunGoTests(ctx context.Context, env *GoRunnerEnvironment, sourceLocation st
 	// parent repository may carry a go.work that deliberately omits a newly
 	// generated standalone service; inheriting it here makes `codefly test`
 	// fail before it can discover any tests.
-	if !env.withGoWorkspace {
-		proc.WithEnvironmentVariables(ctx, resources.Env("GOWORK", "off"))
-	}
+	env.configureGoWorkspace(ctx, proc)
 
 	runErr := proc.Run(ctx)
 	rawOutput := capture.String()
@@ -416,9 +414,7 @@ func RunGoBuild(ctx context.Context, env *GoRunnerEnvironment, sourceLocation st
 	proc.WithOutput(&capture)
 	proc.WithDir(sourceLocation)
 	proc.WithEnvironmentVariables(ctx, envVars...)
-	if !env.withGoWorkspace {
-		proc.WithEnvironmentVariables(ctx, resources.Env("GOWORK", "off"))
-	}
+	env.configureGoWorkspace(ctx, proc)
 
 	runErr := proc.Run(ctx)
 	return capture.String(), runErr
@@ -452,9 +448,7 @@ func RunGoLint(ctx context.Context, env *GoRunnerEnvironment, sourceLocation str
 	proc.WithOutput(&capture)
 	proc.WithDir(sourceLocation)
 	proc.WithEnvironmentVariables(ctx, envVars...)
-	if !env.withGoWorkspace {
-		proc.WithEnvironmentVariables(ctx, resources.Env("GOWORK", "off"))
-	}
+	env.configureGoWorkspace(ctx, proc)
 
 	runErr := proc.Run(ctx)
 	return capture.String(), runErr

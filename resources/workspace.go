@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/codefly-dev/core/localsource"
+
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 
 	"github.com/codefly-dev/core/templates"
@@ -22,7 +24,8 @@ import (
 const WorkspaceConfigurationName = "workspace.codefly.yaml"
 
 type Workspace struct {
-	Name string `yaml:"name"`
+	selectedModules map[string]*ModuleResolution
+	Name            string `yaml:"name"`
 
 	Description string `yaml:"description,omitempty"`
 
@@ -283,8 +286,26 @@ func LoadWorkspaceFromDir(ctx context.Context, dir string) (*Workspace, error) {
 	if err != nil {
 		return nil, w.Wrap(err)
 	}
+	selection, err := localsource.FromEnv(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ctx = localsource.WithSelection(ctx, selection)
 	if err := workspace.composeWorkspaces(ctx); err != nil {
 		return nil, w.Wrap(err)
+	}
+	if selection != nil {
+		workspace.selectedModules = make(map[string]*ModuleResolution)
+		for _, ref := range workspace.Modules {
+			if ref.Source == "" {
+				continue
+			}
+			resolution, err := selectedModule(selection, ref)
+			if err != nil {
+				return nil, err
+			}
+			workspace.selectedModules[ref.Name] = resolution
+		}
 	}
 	if err := workspace.validateSolutionGroups(); err != nil {
 		return nil, w.Wrap(err)
@@ -653,6 +674,9 @@ func (workspace *Workspace) ModulesNames() []string {
 // rel: relative path
 // /abs: absolute path
 func (workspace *Workspace) ModulePath(ctx context.Context, ref *ModuleReference) string {
+	if r := workspace.selectedModules[ref.Name]; r != nil {
+		return r.Dir
+	}
 	w := wool.Get(ctx).In("Workspace::ModulePath", wool.Field("module ref", ref))
 	if ref.PathOverride == nil {
 		p := workspace.layout.ModulePath(ref.Name)
