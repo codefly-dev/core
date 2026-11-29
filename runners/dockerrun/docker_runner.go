@@ -1285,19 +1285,49 @@ func (proc *DockerProc) Wait(ctx context.Context) error {
 		// Process never started — nothing to wait on.
 		return nil
 	}
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
+	poll := newExitPoll()
+	defer poll.stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
+		case <-poll.due():
 			if done, err := proc.pollExit(ctx); done || err != nil {
 				return err
 			}
+			poll.next()
 		}
 	}
 }
+
+// exitPoll paces the inspections that wait for an exec to finish. It asks
+// soon and then backs off to once a second: a fixed one-second tick made every
+// Run and Wait last at least a second, however short the command, because the
+// first inspection only happened at the first tick. A long-running exec is
+// still inspected once a second, as before.
+type exitPoll struct {
+	timer *time.Timer
+	delay time.Duration
+}
+
+const (
+	exitPollFirst = 10 * time.Millisecond
+	exitPollMax   = time.Second
+)
+
+func newExitPoll() *exitPoll {
+	return &exitPoll{timer: time.NewTimer(exitPollFirst), delay: exitPollFirst}
+}
+
+func (poll *exitPoll) due() <-chan time.Time { return poll.timer.C }
+
+// next schedules the inspection after the one that just ran.
+func (poll *exitPoll) next() {
+	poll.delay = min(poll.delay*2, exitPollMax)
+	poll.timer.Reset(poll.delay)
+}
+
+func (poll *exitPoll) stop() { poll.timer.Stop() }
 
 // pollExit inspects the exec once via ContainerExecInspect. While the exec is
 // still running it returns done=false, err=nil. Once it has finished, done=true
@@ -1356,8 +1386,8 @@ func (proc *DockerProc) Run(ctx context.Context) error {
 	// invocation per tick and is redundant: ContainerExecInspect already
 	// returns Running/ExitCode authoritatively. testcontainers-go uses the
 	// same inspect-only pattern; see their docker.go:567-606.
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
+	poll := newExitPoll()
+	defer poll.stop()
 
 	// abort kills the in-container process and closes the hijacked exec
 	// connection so the stdcopy goroutine unblocks. Docker execs are NOT
@@ -1382,7 +1412,7 @@ func (proc *DockerProc) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			abort()
 			return ctx.Err()
-		case <-ticker.C:
+		case <-poll.due():
 			done, err := proc.pollExit(ctx)
 			if done {
 				return err
@@ -1393,6 +1423,7 @@ func (proc *DockerProc) Run(ctx context.Context) error {
 				abort()
 				return err
 			}
+			poll.next()
 		}
 	}
 }
