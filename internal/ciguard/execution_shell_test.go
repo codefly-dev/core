@@ -2,6 +2,7 @@ package ciguard
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -230,7 +231,15 @@ func safeRefusalPrelude(stmt *syntax.Stmt, remoteAuth bool) string {
 					shellArgument(n.Args[1]) != `$1 == "local" || $1 == "worktree" { sub(/^[^\t]*\t/, ""); print }`) {
 					why = "unattributed awk before the ancestry refusal"
 				}
-			case "[", "echo", "exit":
+			case "[", "echo":
+			case "exit":
+				// Before the proof the only exit is a refusal. `exit 0` ends
+				// the step as a success: the proof never runs, the step is
+				// green, and every later step runs on a tree nothing
+				// established. A status that is not a literal could be zero.
+				if len(n.Args) != 2 || !refusalStatus.MatchString(shellArgument(n.Args[1])) {
+					why = "an exit that is not a literal non-zero status before the ancestry refusal"
+				}
 			default:
 				why = "unattributed command " + shellText(n.Args[0]) + " before the ancestry refusal"
 			}
@@ -239,6 +248,9 @@ func safeRefusalPrelude(stmt *syntax.Stmt, remoteAuth bool) string {
 	})
 	return why
 }
+
+// refusalStatus is a literal exit status that fails the step.
+var refusalStatus = regexp.MustCompile(`^(?:[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])$`)
 
 func triggeringCommitRefusalIsFirst(text string) string {
 	file, err := executionShell(text)
