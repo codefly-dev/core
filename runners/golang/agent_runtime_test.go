@@ -7,9 +7,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -328,16 +330,21 @@ func TestRunGoTestsFailFastStopsWholeProcessTree(t *testing.T) {
 			t.Fatalf("mkdir %s: %v", dir, err)
 		}
 	}
+	// The slow package says it is running (its pid) and, a minute later, that
+	// it was left to finish. The failing package fails only once the slow one
+	// is running.
+	//
+	// It used to fail at once, and the test then slept nine seconds and
+	// checked that the slow package had not finished. But a package that
+	// fails at once usually fails before the other has even been built, so
+	// there was no slow process to stop and nothing for the wait to observe:
+	// the test passed whether or not fail-fast reaches the other package's
+	// process.
+	started := filepath.Join(root, "slow-test-started")
 	marker := filepath.Join(root, "slow-test-completed")
 	files := map[string]string{
 		filepath.Join(root, "go.mod"): "module example.com/failfast\n\ngo 1.24.0\n",
-		filepath.Join(root, "aaa", "failure_test.go"): `package aaa
-
-import "testing"
-
-func TestImmediateFailure(t *testing.T) { t.Fatal("stop now") }
-`,
-		filepath.Join(root, "zzz", "slow_test.go"): fmt.Sprintf(`package zzz
+		filepath.Join(root, "aaa", "failure_test.go"): fmt.Sprintf(`package aaa
 
 import (
 	"os"
@@ -345,53 +352,83 @@ import (
 	"time"
 )
 
+func TestFailureOnceTheOtherPackageRuns(t *testing.T) {
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(%q); err == nil {
+			t.Fatal("stop now")
+		}
+	}
+	t.Fatal("the slow package never started")
+}
+`, started),
+		filepath.Join(root, "zzz", "slow_test.go"): fmt.Sprintf(`package zzz
+
+import (
+	"os"
+	"strconv"
+	"testing"
+	"time"
+)
+
 func TestSlowPackage(t *testing.T) {
-	time.Sleep(8 * time.Second)
-	if err := os.WriteFile(%q, []byte("too late"), 0o644); err != nil {
+	// Written under another name first: the reader must never see half a pid.
+	if err := os.WriteFile(%[1]q+".tmp", []byte(strconv.Itoa(os.Getpid())), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(%[1]q+".tmp", %[1]q); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Minute)
+	if err := os.WriteFile(%[2]q, []byte("too late"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
-`, marker),
+`, started, marker),
 	}
 	for name, contents := range files {
 		if err := os.WriteFile(name, []byte(contents), 0o644); err != nil {
 			t.Fatalf("write %s: %v", name, err)
 		}
 	}
+	// Two packages at a time whatever the machine: with one, the slow package
+	// is never started while the failing one waits for it.
+	t.Setenv("GOFLAGS", "-p=2")
 
 	env, err := NewNativeGoRunner(ctx, root, ".")
 	if err != nil {
 		t.Fatalf("new native runner: %v", err)
 	}
 	env.WithWorkspace(false)
-	started := time.Now()
 	execution, _ := RunGoTests(ctx, env, root, nil, TestOptions{FailFast: true})
 	if execution == nil || execution.Failed == 0 {
 		t.Fatalf("execution = %+v, want the first failure preserved", execution)
 	}
-	// THE MARKER BELOW IS THE ASSERTION. This used to fail the test when the
-	// whole run exceeded six seconds, which is a WALL-CLOCK PROXY for "the
-	// slow package was stopped" — and the elapsed time includes compiling the
-	// generated packages, so under a loaded machine it exceeded the budget
-	// while fail-fast was working correctly. It red this PR's CI once and
-	// passed on a re-run of the same commit, and passes in isolation in
-	// 0.35s against 188s for the package under the parallel suite.
-	//
-	// The property is load-independent and already tested two lines down: the
-	// slow test sleeps eight seconds and then writes the marker, so if
-	// fail-fast did not kill its process group the marker exists. Timing is
-	// kept only as a diagnostic, because a fail-fast that somehow outlasted
-	// the sleep would be worth seeing in the log.
-	if elapsed := time.Since(started); elapsed >= 8*time.Second {
-		t.Logf("fail-fast took %s, longer than the slow package's own sleep", elapsed)
+
+	recorded, err := os.ReadFile(started)
+	if err != nil {
+		t.Fatalf("the slow package was not running when the failure came, so nothing was there to stop: %v", err)
 	}
-	// WAIT PAST THE SLOW TEST'S OWN SLEEP before looking. Stat'ing
-	// immediately after RunGoTests returns proves only that the marker is not
-	// there YET: an orphaned test binary that survived the kill would write it
-	// eight seconds later and this assertion would already have passed. The
-	// marker is the real evidence that the process group died, so it has to be
-	// read after the moment the orphan would have written it.
-	time.Sleep(9 * time.Second)
+	pid, err := strconv.Atoi(string(recorded))
+	if err != nil {
+		t.Fatalf("slow package pid %q: %v", recorded, err)
+	}
+	slow, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatalf("find slow package process %d: %v", pid, err)
+	}
+	// The slow package's test binary must be gone, well inside the minute it
+	// would otherwise sleep: this is the process fail-fast has to reach.
+	gone := false
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if err := slow.Signal(syscall.Signal(0)); err != nil {
+			gone = true
+			break
+		}
+	}
+	if !gone {
+		_ = slow.Kill()
+		t.Fatalf("the slow package's test binary (pid %d) survived fail-fast", pid)
+	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("slow package completed after fail-fast: stat error=%v", err)
 	}

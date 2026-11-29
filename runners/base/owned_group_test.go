@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/codefly-dev/core/internal/racehelper"
 )
 
 // termResistantGroupScript backgrounds a shell that ignores SIGTERM and
@@ -403,7 +405,7 @@ func TestCredentialEvidenceSkipsVanishedMember(t *testing.T) {
 // at the same decision by carrying the credential instead. CI runs linux only,
 // so the unreadable path is exercised on darwin.
 func TestAuthenticateOwnedProcessGroupLeaderlessDecision(t *testing.T) {
-	helper := "'" + os.Args[0] + "' -test.run=^TestProcessGroupRegistryHelper$ >/dev/null 2>&1"
+	helper := "GORACE='" + racehelper.Value() + "' '" + os.Args[0] + "' -test.run=^TestProcessGroupRegistryHelper$ >/dev/null 2>&1"
 	tests := []struct {
 		name          string
 		script        string

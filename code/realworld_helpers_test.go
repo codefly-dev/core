@@ -17,7 +17,9 @@ type TestRepo struct {
 	SearchMinHits int
 }
 
-// AllTestRepos returns the 8 target repos ordered simple to complex.
+// AllTestRepos returns the vendored repos, simplest first: a single-package
+// module and a multi-package one. Six more were vendored here once and never
+// loaded by a test; add one back with the test that reads it.
 func AllTestRepos() []TestRepo {
 	return []TestRepo{
 		{
@@ -28,36 +30,6 @@ func AllTestRepos() []TestRepo {
 			SearchMinHits: 1,
 		},
 		{
-			Name:          "mitchellh_mapstructure",
-			CloneURL:      "https://github.com/mitchellh/mapstructure",
-			Module:        "github.com/mitchellh/mapstructure",
-			SearchPattern: "Decode",
-			SearchMinHits: 2,
-		},
-		{
-			Name:          "tidwall_gjson",
-			CloneURL:      "https://github.com/tidwall/gjson",
-			Module:        "github.com/tidwall/gjson",
-			SearchPattern: "func.*Get",
-			SearchMinHits: 1,
-		},
-		{
-			Name:          "spf13_pflag",
-			CloneURL:      "https://github.com/spf13/pflag",
-			Module:        "github.com/spf13/pflag",
-			SearchPattern: "String",
-			SearchMinHits: 1,
-		},
-		{
-			Name:          "rs_zerolog",
-			CloneURL:      "https://github.com/rs/zerolog",
-			Module:        "github.com/rs/zerolog",
-			MinPackages:   2,
-			MultiPackage:  true,
-			SearchPattern: "Logger",
-			SearchMinHits: 3,
-		},
-		{
 			Name:          "go_chi_chi",
 			CloneURL:      "https://github.com/go-chi/chi",
 			Module:        "github.com/go-chi/chi/v5",
@@ -65,22 +37,6 @@ func AllTestRepos() []TestRepo {
 			MultiPackage:  true,
 			SearchPattern: "Handler",
 			SearchMinHits: 2,
-		},
-		{
-			Name:          "gorilla_mux",
-			CloneURL:      "https://github.com/gorilla/mux",
-			Module:        "github.com/gorilla/mux",
-			SearchPattern: "Route",
-			SearchMinHits: 3,
-		},
-		{
-			Name:          "charmbracelet_lipgloss",
-			CloneURL:      "https://github.com/charmbracelet/lipgloss",
-			Module:        "github.com/charmbracelet/lipgloss",
-			MinPackages:   2,
-			MultiPackage:  true,
-			SearchPattern: "Render",
-			SearchMinHits: 1,
 		},
 	}
 }

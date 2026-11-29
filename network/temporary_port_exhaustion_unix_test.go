@@ -13,6 +13,7 @@ import (
 
 	"github.com/codefly-dev/core/network"
 
+	"github.com/codefly-dev/core/internal/racehelper"
 	"github.com/stretchr/testify/require"
 )
 
@@ -88,7 +89,7 @@ func runDescriptorExhaustionChild(t *testing.T) {
 		"-test.timeout=45s",
 		"-test.v",
 	)
-	cmd.Env = append(os.Environ(), descriptorExhaustionChildEnv+"=1")
+	cmd.Env = append(racehelper.Env(os.Environ()), descriptorExhaustionChildEnv+"=1")
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "descriptor-exhaustion child failed:\n%s", out)
 	require.True(t, strings.Contains(string(out), "PASS"),

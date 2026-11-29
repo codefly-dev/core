@@ -67,6 +67,12 @@ func TestRefusalReadsEnvironmentAndCommandOrder(t *testing.T) {
 		{"workflow BASH_ENV", "jobs:\n", "env: {BASH_ENV: ./.ci/env.sh}\njobs:\n"},
 		{"script before proof", "          set -euo pipefail\n", "          set -euo pipefail\n          bash ./scripts/prepare-release.sh\n"},
 		{"script in assignment before proof", "          set -euo pipefail\n", "          set -euo pipefail\n          prepared=$(bash ./scripts/prepare-release.sh)\n"},
+		// A step that exits 0 before the proof is green without it, and the
+		// steps after it run on a tree nothing established.
+		{"success before proof", "          set -euo pipefail\n", "          set -euo pipefail\n          exit 0\n"},
+		{"conditional success before proof", "          set -euo pipefail\n", "          set -euo pipefail\n          [ \"$GITHUB_ACTOR\" != release-bot ] || exit 0\n"},
+		{"bare exit before proof", "          set -euo pipefail\n", "          set -euo pipefail\n          [ -n \"$GITHUB_SHA\" ] || exit\n"},
+		{"computed status before proof", "          set -euo pipefail\n", "          set -euo pipefail\n          [ -n \"$GITHUB_SHA\" ] || exit \"$STATUS\"\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Contains(t, source, tc.from)

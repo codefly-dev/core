@@ -77,7 +77,13 @@ func testGo(t *testing.T, ctx context.Context, env *golang.GoRunnerEnvironment) 
 	}, 10*time.Second, 20*time.Millisecond, "runner did not report its stop")
 	testOutput(t, data)
 
-	require.False(t, shared.Must(proc.IsRunning(ctx)))
+	// The line above is printed by the program on its way out, not after it
+	// has gone: asking once, immediately, failed whenever the question arrived
+	// between the two (core#952's first run, on a Docker backend).
+	require.Eventually(t, func() bool {
+		running, err := proc.IsRunning(ctx)
+		return err == nil && !running
+	}, 10*time.Second, 20*time.Millisecond, "the process kept running after it reported its stop")
 }
 
 func testOutput(t *testing.T, data *shared.SliceWriter) {

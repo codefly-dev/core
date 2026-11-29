@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"buf.build/go/protovalidate"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 )
 
@@ -33,14 +32,7 @@ func ToOrganizationName(svc string) string {
 }
 
 func ValidOrganization(org *basev1.Organization) error {
-	v, err := protovalidate.New()
-	if err != nil {
-		return err
-	}
-	if err = v.Validate(org); err != nil {
-		return err
-	}
-	return nil
+	return validator.Validate(org)
 }
 
 func OrganizationFromProto(_ context.Context, m *basev1.Organization) (*Organization, error) {

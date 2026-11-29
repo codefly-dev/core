@@ -10,6 +10,7 @@ import (
 	"time"
 
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
+	"github.com/codefly-dev/core/internal/racehelper"
 	"github.com/codefly-dev/core/resources"
 	"github.com/codefly-dev/core/runners/base"
 	"github.com/codefly-dev/core/shared"
@@ -104,7 +105,7 @@ func TestANativeProcessReceivesValuesTooLargeForItsEnvironment(t *testing.T) {
 	env.WithEnvironmentVariables(ctx, envs...)
 	proc, err := env.NewProcess(os.Args[0], "-test.run=^TestCarrierChildProcess$", "-test.v")
 	require.NoError(t, err)
-	proc.WithEnvironmentVariables(ctx, resources.Env(carrierChild, strings.Join(keys, ",")))
+	proc.WithEnvironmentVariables(ctx, resources.Env(carrierChild, strings.Join(keys, ",")), resources.Env("GORACE", racehelper.Value()))
 	output := shared.NewSliceWriter()
 	proc.WithOutput(output)
 	require.NoError(t, proc.Run(ctx))

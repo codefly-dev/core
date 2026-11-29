@@ -10,7 +10,6 @@ import (
 
 	"github.com/codefly-dev/core/localsource"
 
-	"buf.build/go/protovalidate"
 	"github.com/Masterminds/semver"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/shared"
@@ -396,14 +395,9 @@ func ValidateAgent(agent *basev1.Agent) error {
 			return fmt.Errorf("invalid agent %s: '__' is reserved for the cache separator", component.name)
 		}
 	}
-	v, err := protovalidate.New()
-	if err != nil {
-		return err
-	}
-	if err := v.Validate(agent); err != nil {
-		return err
-	}
-	return nil
+	// The package's one validator (validator.go): building one per call
+	// compiled the whole rule set again for every agent parsed.
+	return validator.Validate(agent)
 }
 
 var agentIdentityComponent = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)

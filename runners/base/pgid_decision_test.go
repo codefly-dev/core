@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codefly-dev/core/internal/racehelper"
 	"github.com/gofrs/flock"
 )
 
@@ -658,7 +659,7 @@ func TestRecordAcceptsPIDOneOwnerIdentity(t *testing.T) {
 
 func registryHelperCommand(role string) *exec.Cmd {
 	command := exec.Command(os.Args[0], "-test.run=^TestProcessGroupRegistryHelper$")
-	command.Env = append(os.Environ(), processGroupRoleEnv+"="+role)
+	command.Env = append(racehelper.Env(os.Environ()), processGroupRoleEnv+"="+role)
 	command.Stdout = io.Discard
 	command.Stderr = io.Discard
 	return command
