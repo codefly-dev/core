@@ -1,8 +1,10 @@
 package audit
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -59,6 +61,11 @@ type govulncheckTrace struct {
 }
 
 type govulncheckOutput struct {
+	// Config opens every stream govulncheck writes, before it loads a single
+	// package. A stream without one is not govulncheck's.
+	Config *struct {
+		ScannerName string `json:"scanner_name"`
+	} `json:"config,omitempty"`
 	Finding *struct {
 		OSV          string             `json:"osv"`
 		FixedVersion string             `json:"fixed_version"`
@@ -84,15 +91,27 @@ func runGovulncheck(ctx context.Context, dir string) ([]*builderv1.AuditFinding,
 		tool = "govulncheck@" + GovulncheckVersion
 	}
 	out, err := runCmd(ctx, dir, name, args...)
-	// govulncheck exits non-zero when findings exist; we still parse.
-	// But a genuine run failure (module not initialized, binary errors)
-	// produces no output to parse — propagate it instead of masking the
-	// scan failure as "no vulnerabilities". Mirrors runGoListUpdates.
-	if err != nil && len(out) == 0 {
-		return nil, "", err
+	// A run that printed nothing has nothing to parse: its error is the
+	// account of it. Mirrors runGoListUpdates.
+	if len(bytes.TrimSpace(out)) == 0 {
+		if err != nil {
+			return nil, "", err
+		}
+		return nil, "", errors.New("govulncheck printed nothing: an empty scan is not a clean one")
 	}
 	findings, parseErr := runGovulncheckParseBytes(out)
-	return findings, tool, parseErr
+	if parseErr != nil {
+		return nil, "", errors.Join(fmt.Errorf("govulncheck produced no complete report: %w", parseErr), err)
+	}
+	// With -json govulncheck exits zero whatever it found, so a failed run is
+	// a scan that did not finish: packages that do not load print the opening
+	// configuration message, exit 1 and list no finding. Reading that as
+	// "no vulnerabilities" certified a module nothing had analysed. Findings a
+	// failed run did report still stand; an audit never loses one.
+	if err != nil && len(findings) == 0 {
+		return nil, "", fmt.Errorf("govulncheck failed without reporting a finding: %w", err)
+	}
+	return findings, tool, nil
 }
 
 // runGovulncheckParseBytes is the pure JSON-parsing path, exposed for
@@ -105,15 +124,21 @@ func runGovulncheckParseBytes(out []byte) ([]*builderv1.AuditFinding, error) {
 	// module. Release evidence is advisory/module based, not call-path based.
 	findingsByKey := map[string]*builderv1.AuditFinding{}
 
-	dec := json.NewDecoder(strings.NewReader(string(out)))
+	configured := false
+	dec := json.NewDecoder(bytes.NewReader(out))
 	for dec.More() {
 		var msg govulncheckOutput
 		if err := dec.Decode(&msg); err != nil {
-			// json.Decoder does NOT advance past a syntax error, so every
-			// subsequent Decode returns the same error and More() stays true —
-			// `continue` here spun the agent at 100% CPU forever. Stop at the
-			// first malformed token instead.
-			break
+			// A malformed or truncated message ends the stream, and what was
+			// read before it is not a report: the findings after the break are
+			// unknown. (json.Decoder does not advance past a syntax error, so
+			// carrying on is not an option either — it once spun the agent at
+			// 100% CPU.) Stopping quietly here returned the partial list as
+			// the whole one.
+			return nil, fmt.Errorf("govulncheck output is not a stream of JSON messages: %w", err)
+		}
+		if msg.Config != nil {
+			configured = true
 		}
 		if msg.OSV != nil {
 			summaries[msg.OSV.ID] = msg.OSV.Summary
@@ -148,6 +173,9 @@ func runGovulncheckParseBytes(out []byte) ([]*builderv1.AuditFinding, error) {
 				finding.FixedVersion = msg.Finding.FixedVersion
 			}
 		}
+	}
+	if !configured {
+		return nil, errors.New("govulncheck output has no configuration message, so it is not a govulncheck report")
 	}
 	findings := make([]*builderv1.AuditFinding, 0, len(findingsByKey))
 	for _, finding := range findingsByKey {

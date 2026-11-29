@@ -155,7 +155,7 @@ for argument in "$@"; do
 done
 /bin/mkdir -p "$cache/db"
 printf '%s\n' torn > "$cache/db/trivy.db"
-printf '%s\n' '{"Results":[]}'
+printf '%s\n' '{"SchemaVersion":2,"Results":[]}'
 `
 	require.NoError(t, os.WriteFile(trivy, []byte(script), 0o755))
 	t.Setenv("PATH", bin)
@@ -214,7 +214,7 @@ case "$calls" in
 	fi
 	;;
 esac
-printf '%s\n' '{"Results":[]}'
+printf '%s\n' '{"SchemaVersion":2,"Results":[]}'
 `
 	require.NoError(t, os.WriteFile(trivy, []byte(script), 0o755))
 	t.Setenv("PATH", bin)
