@@ -4,10 +4,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
-	agentv0 "github.com/codefly-dev/core/generated/go/codefly/services/agent/v0"
+	agentv1 "github.com/codefly-dev/core/generated/go/codefly/services/agent/v1"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,6 +34,27 @@ func TestParseGoModulesAndGraph(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, first.SHA256, second.SHA256)
 	require.Equal(t, first.Bom.GetSerialNumber(), second.Bom.GetSerialNumber())
+}
+
+func TestGolangInventoriesSelectedWorkspaceOffline(t *testing.T) {
+	t.Setenv("GOPROXY", "off")
+	t.Setenv("GOMODCACHE", t.TempDir())
+	t.Setenv("GOWORK", "off")
+	root := t.TempDir()
+	app := filepath.Join(root, "app")
+	lib := filepath.Join(root, "lib")
+	require.NoError(t, os.Mkdir(app, 0700))
+	require.NoError(t, os.Mkdir(lib, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(app, "go.mod"), []byte("module example.com/app\ngo 1.24.0\nrequire example.com/unpublished v1.0.0\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(lib, "go.mod"), []byte("module example.com/unpublished\ngo 1.24.0\n"), 0600))
+	work := filepath.Join(root, "go.work")
+	require.NoError(t, os.WriteFile(work, []byte("go 1.24.0\nuse ./app\nreplace example.com/unpublished => ./lib\n"), 0600))
+	_, err := Golang(t.Context(), app)
+	require.ErrorContains(t, err, "example.com/unpublished")
+	inventory, err := GolangWithOptions(t.Context(), app, GolangOptions{WorkspaceFile: work})
+	require.NoError(t, err)
+	require.Len(t, inventory.Bom.Components, 1)
+	require.Equal(t, "pkg:golang/example.com/unpublished@v1.0.0", inventory.Bom.Components[0].GetBomRef())
 }
 
 func TestManagedSyftArgsRemainHardenedWithUnboundedScratch(t *testing.T) {
@@ -102,7 +125,7 @@ func TestPackageLockResultHonorsDevAndDependencyGraph(t *testing.T) {
 	require.Len(t, result.Bom.GetComponents()[1].GetHashes(), 1)
 
 	root := result.Bom.GetMetadata().GetComponent().GetBomRef()
-	var rootDependency *agentv0.Dependency
+	var rootDependency *agentv1.Dependency
 	for _, dependency := range result.Bom.GetDependencies() {
 		if dependency.GetRef() == root {
 			rootDependency = dependency
@@ -122,7 +145,7 @@ func TestParseCycloneDX(t *testing.T) {
 }`
 	result, err := parseCycloneDX([]byte(document), "uv-cyclonedx1.5", "PYTHON")
 	require.NoError(t, err)
-	require.Equal(t, agentv0.ComponentType_MODULE, result.Bom.GetMetadata().GetComponent().GetType())
+	require.Equal(t, agentv1.ComponentType_MODULE, result.Bom.GetMetadata().GetComponent().GetType())
 	require.Equal(t, []string{"MIT"}, result.Bom.GetComponents()[0].GetLicenses())
 	require.NotEmpty(t, result.SHA256)
 }
@@ -177,8 +200,8 @@ func TestParseSwiftDependenciesProducesResolvedGraph(t *testing.T) {
 }
 
 func TestAttachArtifactAndMarshalCycloneDXJSON(t *testing.T) {
-	root := &agentv0.Component{Name: "module", Type: agentv0.ComponentType_MODULE, Purl: "pkg:golang/example.com/module", BomRef: "pkg:golang/example.com/module"}
-	base, err := finish(root, nil, []*agentv0.Dependency{{Ref: root.BomRef}}, "go-list", "GO")
+	root := &agentv1.Component{Name: "module", Type: agentv1.ComponentType_MODULE, Purl: "pkg:golang/example.com/module", BomRef: "pkg:golang/example.com/module"}
+	base, err := finish(root, nil, []*agentv1.Dependency{{Ref: root.BomRef}}, "go-list", "GO")
 	require.NoError(t, err)
 	release, err := AttachArtifact(base, Artifact{
 		Publisher: "codefly.dev",
@@ -188,7 +211,7 @@ func TestAttachArtifactAndMarshalCycloneDXJSON(t *testing.T) {
 		SHA256:    strings.Repeat("a", 64),
 	})
 	require.NoError(t, err)
-	require.Equal(t, agentv0.ComponentType_APPLICATION, release.Bom.GetMetadata().GetComponent().GetType())
+	require.Equal(t, agentv1.ComponentType_APPLICATION, release.Bom.GetMetadata().GetComponent().GetType())
 	require.Equal(t, "SHA-256", release.Bom.GetMetadata().GetComponent().GetHashes()[0].GetAlgorithm())
 
 	payload, err := MarshalCycloneDXJSON(release.Bom)
@@ -203,7 +226,7 @@ func TestAttachArtifactAndMarshalCycloneDXJSON(t *testing.T) {
 }
 
 func TestMarshalCycloneDXJSONPreservesLicenseExpression(t *testing.T) {
-	root := &agentv0.Component{Name: "crate", Type: agentv0.ComponentType_MODULE, Purl: "pkg:cargo/crate@1.0.0", BomRef: "pkg:cargo/crate@1.0.0", Licenses: []string{"MIT OR Apache-2.0"}}
+	root := &agentv1.Component{Name: "crate", Type: agentv1.ComponentType_MODULE, Purl: "pkg:cargo/crate@1.0.0", BomRef: "pkg:cargo/crate@1.0.0", Licenses: []string{"MIT OR Apache-2.0"}}
 	result, err := finish(root, nil, nil, "cargo-metadata", "RUST")
 	require.NoError(t, err)
 	payload, err := MarshalCycloneDXJSON(result.Bom)

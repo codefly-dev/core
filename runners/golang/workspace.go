@@ -6,11 +6,13 @@ package golang
 // with-workspace=false asks the agent to ignore unrelated parent workspaces.
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/codefly-dev/core/localsource"
 	"golang.org/x/mod/modfile"
 )
 
@@ -19,6 +21,10 @@ type sourceGoWorkspace struct {
 	root           string
 	moduleDirs     []string
 	packageTargets []string
+	// externalDirs are the directories the go.work names outside the source
+	// root: sibling modules it uses and its own local replacements. Nothing is
+	// executed in them, but the toolchain reads them, so a container needs them.
+	externalDirs []string
 }
 
 // loadSourceGoWorkspace parses a go.work owned by sourceDir and resolves its
@@ -66,6 +72,7 @@ func loadSourceGoWorkspace(sourceDir string) (*sourceGoWorkspace, bool, error) {
 			// The Go tool may resolve imports from an explicitly declared
 			// sibling module, but the attached project's unscoped test/build/
 			// lint request must not execute that sibling's packages.
+			result.externalDirs = append(result.externalDirs, moduleDir)
 			continue
 		}
 		if _, duplicate := seen[moduleDir]; duplicate {
@@ -82,6 +89,11 @@ func loadSourceGoWorkspace(sourceDir string) (*sourceGoWorkspace, bool, error) {
 		seen[moduleDir] = struct{}{}
 		result.moduleDirs = append(result.moduleDirs, moduleDir)
 		result.packageTargets = append(result.packageTargets, target)
+	}
+	for _, replace := range work.Replace {
+		if dir, ok := replacementDir(root, replace); ok {
+			result.externalDirs = append(result.externalDirs, dir)
+		}
 	}
 	if len(result.moduleDirs) == 0 {
 		return nil, true, fmt.Errorf("go.work at %s declares no modules inside the attached source root", workPath)
@@ -106,4 +118,35 @@ func canonicalExistingDir(dir string) (string, error) {
 		return "", fmt.Errorf("%s is not a directory", resolved)
 	}
 	return filepath.Clean(resolved), nil
+}
+
+// nativeWorkspaceFile combines an attached project's workspace with explicitly
+// selected sibling modules. An ambient GOWORK never selects local source mode.
+func nativeWorkspaceFile(ctx context.Context, sourceDir string, owned *sourceGoWorkspace) (string, error) {
+	selection, err := localsource.FromEnv(ctx)
+	if err != nil {
+		return "", err
+	}
+	if selection == nil {
+		return workspaceFile(owned), nil
+	}
+	// Native processes inherit the parent environment's PWD and the Go tool
+	// resolves the child working directory through getcwd. Use that same
+	// physical path when declaring the workspace's main module.
+	physical, err := filepath.EvalSymlinks(sourceDir)
+	if err != nil {
+		return "", err
+	}
+	return selection.GoWorkspace(ctx, physical)
+}
+
+func requireNativeLocalSources(ctx context.Context, backend, source string) error {
+	selection, err := localsource.FromEnv(ctx)
+	if err != nil {
+		return err
+	}
+	if selection != nil {
+		return fmt.Errorf("%s Go runner for %s cannot build from selected local source branch %s; use the native Go runner", backend, source, selection.Branch)
+	}
+	return nil
 }

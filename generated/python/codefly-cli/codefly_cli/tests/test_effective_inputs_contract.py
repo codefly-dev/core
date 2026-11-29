@@ -4,10 +4,10 @@ from concurrent import futures
 
 import grpc
 
-from codefly.services.agent.v0 import agent_pb2, agent_pb2_grpc, inputs_pb2
-from codefly.base.v0 import artifact_execution_pb2
-from codefly.services.builder.v0 import builder_pb2
-from codefly.services.solution.v0 import solution_pb2
+from codefly.services.agent.v1 import agent_pb2, agent_pb2_grpc, inputs_pb2
+from codefly.base.v1 import artifact_execution_pb2
+from codefly.services.builder.v1 import builder_pb2
+from codefly.services.solution.v1 import solution_pb2
 
 
 class EffectiveInputsContractTest(unittest.TestCase):
@@ -61,11 +61,11 @@ class EffectiveInputsContractTest(unittest.TestCase):
 
     def test_go_agent_contract_wire(self):
         wire = bytes.fromhex(
-            "62210801121b636f6e7461696e65722d7265636f766572792d73636f70652f76311802"
+            "62210801121b636f6e7461696e65722d7265636f766572792d73636f70652f76311801"
         )
         declaration = agent_pb2.AgentContract(
             protocol_version=1,
-            startup_protocol_version=2,
+            startup_protocol_version=1,
             capabilities=["container-recovery-scope/v1"],
         )
         message = agent_pb2.AgentInformation(contract=declaration)

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/codefly-dev/core/localsource"
 )
 
 // WorkspaceReference selects a workspace owned and versioned by another repository.
@@ -17,6 +19,11 @@ type WorkspaceReference struct {
 	Version   string `yaml:"version,omitempty"`
 	Workspace string `yaml:"workspace,omitempty"`
 	Path      string `yaml:"path,omitempty"`
+}
+
+// SelectedDirectory resolves this workspace in its branch checkout.
+func (ref *WorkspaceReference) SelectedDirectory(s *localsource.Selection) (string, error) {
+	return selectedSourceDir(s, ref.Source, ref.Workspace)
 }
 
 func (ref *WorkspaceReference) validate() error {
@@ -125,10 +132,25 @@ func (workspace *Workspace) composeWorkspaces(ctx context.Context) error {
 			return fmt.Errorf("duplicate workspace %q", ref.Name)
 		}
 		workspaceNames[ref.Name] = true
+		selection, err := localsource.FromEnv(ctx)
+		if err != nil {
+			return err
+		}
 		dir := ref.Path
+		if selection != nil && ref.Source != "" {
+			dir, err = ref.SelectedDirectory(selection)
+			if err != nil {
+				return fmt.Errorf("local workspace %s: %w", ref.Name, err)
+			}
+		}
 		if dir != "" {
 			if !filepath.IsAbs(dir) {
 				dir = filepath.Join(workspace.Dir(), dir)
+			}
+			if selection != nil && ref.Path != "" {
+				if err = workspace.validateLocalSelection(selection, dir); err != nil {
+					return err
+				}
 			}
 		} else {
 			resolve, _ := ctx.Value(workspaceResolverKey{}).(WorkspaceResolver)

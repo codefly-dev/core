@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	agent "github.com/codefly-dev/core/generated/go/codefly/services/agent/v0"
+	agent "github.com/codefly-dev/core/generated/go/codefly/services/agent/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -403,7 +403,7 @@ func TestRequiredCoversEveryCapability(t *testing.T) {
 }
 
 func TestPreviousAdvertisementSchema(t *testing.T) {
-	descriptor := protodesc.ToFileDescriptorProto(agent.File_codefly_services_agent_v0_agent_proto)
+	descriptor := protodesc.ToFileDescriptorProto(agent.File_codefly_services_agent_v1_agent_proto)
 	for _, message := range descriptor.MessageType {
 		if message.GetName() == "AgentInformation" {
 			for i, field := range message.Field {

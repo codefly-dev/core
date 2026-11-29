@@ -3,6 +3,7 @@ package runnable
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -10,14 +11,45 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
-	runnablev0 "github.com/codefly-dev/core/generated/go/codefly/runnable/v0"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
+	runnablev1 "github.com/codefly-dev/core/generated/go/codefly/runnable/v1"
 )
 
-// PreparedSchemaV3 is the schema of a prepared binding: one derived operation
+// PreparedSchema is the schema of a prepared binding: one derived operation
 // installed for one environment, carrying what a call needs and nothing a call
-// does not. See docs/runnable-binding-delivery.md.
-const PreparedSchemaV3 = "codefly.runnable-prepared/v3"
+// does not. There is one schema and it names the current format; a value
+// stating any other is refused by name. See docs/runnable-binding-delivery.md.
+const PreparedSchema = "codefly.runnable-prepared/v1"
+
+// earlierPreparedFields are the top-level fields of the forms a prepared
+// binding had before this one: the canonical package and binding with a
+// descriptor set shared by digest, and before that the descriptors embedded
+// per operation. No field of the current form has any of these names, so a
+// value carrying one is the earlier form whatever schema it states.
+var earlierPreparedFields = []string{"package", "binding", "descriptor_set", "descriptorSet", "descriptors"}
+
+// refuseEarlierPrepared refuses a value in an earlier form by what it carries,
+// before its schema is read: an earlier value relabelled with the current
+// schema is still not a call a caller can make.
+func refuseEarlierPrepared(value []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(value, &fields); err != nil {
+		return nil // not a JSON object: the strict reader says so
+	}
+	for _, name := range earlierPreparedFields {
+		if _, carried := fields[name]; carried {
+			return fmt.Errorf("%w: prepared binding carries %q, a field of the earlier form that delivered the owner's package, binding and descriptors; that form is not read whatever schema it states: regenerate the runnable-bindings group with `codefly generate runnable-bindings`",
+				ErrInvalid, name)
+		}
+	}
+	return nil
+}
+
+// unknownPreparedSchema is the refusal a value stating another schema receives.
+func unknownPreparedSchema(stated string) error {
+	return fmt.Errorf("%w: prepared binding schema is %q, which is unknown; this core reads %s and no other: state the schema as %s",
+		ErrInvalid, stated, PreparedSchema, PreparedSchema)
+}
 
 // ContractDigestFormatV1 is mixed into a contract digest so a change in how the
 // digest is computed changes every digest instead of colliding with the
@@ -35,7 +67,7 @@ const MaxPreparedBytes = 256 << 10
 // canonical form, prefixed by the digest format. An owner whose published
 // contract no longer derives the digest a prepared binding carries has drifted
 // from what its callers were prepared for.
-func ContractDigest(contract *basev0.RunnableContract) (string, error) {
+func ContractDigest(contract *basev1.RunnableContract) (string, error) {
 	canonical, err := CanonicalJSON(contract)
 	if err != nil {
 		return "", fmt.Errorf("%w: contract: %v", ErrInvalid, err)
@@ -54,16 +86,15 @@ func ContractDigest(contract *basev0.RunnableContract) (string, error) {
 // rather than repaired, exactly as a supplied package digest is. A value whose
 // digest does not cover its own contract would make every later drift check
 // meaningless, and one claiming another schema was written for another reader.
-func EncodePrepared(binding *runnablev0.PreparedBinding) ([]byte, error) {
+func EncodePrepared(binding *runnablev1.PreparedBinding) ([]byte, error) {
 	if binding == nil {
 		return nil, fmt.Errorf("%w: prepared binding is required", ErrInvalid)
 	}
 	prepared := proto.CloneOf(binding)
-	if prepared.GetSchema() != "" && prepared.GetSchema() != PreparedSchemaV3 {
-		return nil, fmt.Errorf("%w: prepared binding states schema %q, and this core writes %s",
-			ErrInvalid, prepared.GetSchema(), PreparedSchemaV3)
+	if prepared.GetSchema() != "" && prepared.GetSchema() != PreparedSchema {
+		return nil, unknownPreparedSchema(prepared.GetSchema())
 	}
-	prepared.Schema = PreparedSchemaV3
+	prepared.Schema = PreparedSchema
 	digest, err := ContractDigest(prepared.GetContract())
 	if err != nil {
 		return nil, err
@@ -83,13 +114,16 @@ func EncodePrepared(binding *runnablev0.PreparedBinding) ([]byte, error) {
 // does not declare is refused rather than dropped: an unknown field in an
 // installation fact is either another schema's value or a field this reader
 // would have had to act on, and neither is something to install past.
-func DecodePrepared(value []byte) (*runnablev0.PreparedBinding, error) {
+func DecodePrepared(value []byte) (*runnablev1.PreparedBinding, error) {
 	if len(value) == 0 || len(value) > MaxPreparedBytes {
 		return nil, fmt.Errorf("%w: prepared binding of %d bytes is outside (0, %d]", ErrInvalid, len(value), MaxPreparedBytes)
 	}
-	binding := &runnablev0.PreparedBinding{}
+	if err := refuseEarlierPrepared(value); err != nil {
+		return nil, err
+	}
+	binding := &runnablev1.PreparedBinding{}
 	if err := protojson.Unmarshal(value, binding); err != nil {
-		return nil, fmt.Errorf("%w: prepared binding is not a %s document: %v", ErrInvalid, PreparedSchemaV3, err)
+		return nil, fmt.Errorf("%w: prepared binding is not a %s document: %v", ErrInvalid, PreparedSchema, err)
 	}
 	if err := VerifyPrepared(binding); err != nil {
 		return nil, err
@@ -101,9 +135,12 @@ func DecodePrepared(value []byte) (*runnablev0.PreparedBinding, error) {
 // contract's own bounds, a contract digest that does not cover the contract
 // delivered with it, a route that is not the operation the binding names, and a
 // policy outside the bounds an installation enforces.
-func VerifyPrepared(binding *runnablev0.PreparedBinding) error {
+func VerifyPrepared(binding *runnablev1.PreparedBinding) error {
 	if binding == nil {
 		return fmt.Errorf("%w: prepared binding is required", ErrInvalid)
+	}
+	if binding.GetSchema() != PreparedSchema {
+		return unknownPreparedSchema(binding.GetSchema())
 	}
 	if err := validator.Validate(binding); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
@@ -156,15 +193,15 @@ func refuseUnresolvedSlots(what string, policy *OperationSpec) error {
 // REST route are different targets *and* different code vocabularies, and the
 // form that read one spelling as both refused every REST operation — "POST
 // /path" is not a method path.
-func verifyPreparedRoute(binding *runnablev0.PreparedBinding) (CodeVocabulary, error) {
+func verifyPreparedRoute(binding *runnablev1.PreparedBinding) (CodeVocabulary, error) {
 	spelling := binding.GetOperation().GetSpelling()
 	switch route := binding.GetCall().GetRoute().(type) {
-	case *runnablev0.PreparedCall_Connect:
+	case *runnablev1.PreparedCall_Connect:
 		if procedure := route.Connect.GetProcedure(); procedure != spelling {
 			return GRPCStatusNames, fmt.Errorf("%w: prepared binding calls procedure %q for operation %q", ErrInvalid, procedure, spelling)
 		}
 		return GRPCStatusNames, nil
-	case *runnablev0.PreparedCall_Rest:
+	case *runnablev1.PreparedCall_Rest:
 		if spelled := Route(route.Rest.GetVerb(), route.Rest.GetPath()); spelled != spelling {
 			return HTTPStatusCodes, fmt.Errorf("%w: prepared binding calls route %q for operation %q", ErrInvalid, spelled, spelling)
 		}
@@ -178,7 +215,7 @@ func verifyPreparedRoute(binding *runnablev0.PreparedBinding) (CodeVocabulary, e
 // a policy that installs is a policy that would have generated: the bounds live
 // in OperationSpec.Validate and are applied to what was delivered rather than
 // trusted because a generator once checked them.
-func preparedPolicy(binding *runnablev0.PreparedBinding, codes CodeVocabulary) *OperationSpec {
+func preparedPolicy(binding *runnablev1.PreparedBinding, codes CodeVocabulary) *OperationSpec {
 	return policySpec(binding.GetOperation().GetSpelling(), binding.GetPolicy(), codes)
 }
 
@@ -186,7 +223,7 @@ func preparedPolicy(binding *runnablev0.PreparedBinding, codes CodeVocabulary) *
 // operation spelling it was delivered for and the vocabulary its codes are
 // spelled in. It is the one reader of a delivered Operation, as Policy is the
 // one writer; TestPolicyRoundTripsEveryField holds the pair to the schema.
-func policySpec(spelling string, declared *runnablev0.Operation, codes CodeVocabulary) *OperationSpec {
+func policySpec(spelling string, declared *runnablev1.Operation, codes CodeVocabulary) *OperationSpec {
 	return &OperationSpec{
 		Method:             spelling,
 		AttemptTimeout:     declared.GetAttemptTimeout().AsDuration(),

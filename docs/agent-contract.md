@@ -1,9 +1,9 @@
 # CLI-agent compatibility
 
-`codefly.services.agent.v0.AgentInformation.contract` is the CLI-agent wire
+`codefly.services.agent.v1.AgentInformation.contract` is the CLI-agent wire
 contract. Its protocol generation is independent of Core's Go module version,
-the agent release, and the `v0` protobuf package namespace. Implementations can
-compile the schema under `proto/codefly/services/agent/v0` in any language;
+the agent release, and the `v1` protobuf package namespace. Implementations can
+compile the schema under `proto/codefly/services/agent/v1` in any language;
 sharing Core's Go implementation is not a compatibility requirement.
 
 ## No static agent compatibility knowledge
@@ -145,6 +145,13 @@ caller covers both with `runstate.Sweep`: the CLI sweeps its own scope when a
 disposable run ends, and `codefly clear` sweeps every ended disposable run in
 its scope. A directory no agent claimed is never removed.
 
+A persistent run's directory is removed by nobody but a person: every scope a
+developer ran and stopped keeps one. `runstate.List` reports each recorded
+directory with its run, whether anything still uses it and when a run last
+claimed it, and `runstate.Discard` removes the one a person named, refusing a
+directory in use or one no run is recorded on. `codefly clear` is their caller;
+no run, agent or sweep is.
+
 ### Containers of a disposable run
 
 The same fact decides the container runtime, and no agent decides it. A stop
@@ -246,7 +253,7 @@ the live `AgentContract` through the existing capability check when relying on
 the handoff. An agent advertises it only after implementing selection and
 refusals; linking generated bindings or Core's shared server does not advertise
 adoption. The release manifest records the operation contract while wire
-protocol 1, startup protocol 2 and shared server capabilities remain unchanged.
+protocol 1, startup protocol 1 and shared server capabilities remain unchanged.
 
 This is the Core transport for
 [core#748](https://github.com/codefly-dev/core/issues/748), not a completed local
@@ -286,7 +293,7 @@ the role needed for that refusal and the owning workspaces in its diagnostic.
 The CLI requires the live `AgentContract` capability when relying on the
 handoff. Agents advertise it only when their deployment path implements these
 semantics; the shared server does not automatically advertise adoption.
-Wire protocol 1 and startup protocol 2 are unchanged. No version roster or
+Wire protocol 1 and startup protocol 1 are unchanged. No version roster or
 fleet repin substitutes for live adoption.
 
 A design proposal preceded the proto edit for
@@ -342,7 +349,7 @@ which a consumer digests rather than refuses.
 host support here: a runtime advertises it in its own capabilities only once
 it calls `ReportStartedArtifact`, and the shared contract never advertises it
 for every agent built on this Core — that would be the false promise a
-consumer then trusts. Wire protocol 1 and startup protocol 2 are unchanged.
+consumer then trusts. Wire protocol 1 and startup protocol 1 are unchanged.
 Core tests do not qualify any agent's adoption.
 
 A Go runtime built on `runners/golang` names its executable with
@@ -437,22 +444,22 @@ on the live Builder `BuildCapabilities` or Solution `GetSolutionInformation`
 probe before selection-bound operations. A successful response must acknowledge
 the exact request identity and every named output digest and relative file path.
 Embedding a newer Core server does not implement or advertise this behavior.
-`codefly.dev/docker-build-recipe/v4` records support for explicit recipe context
-roots. Only plans selecting an explicit root use v4; default service-root plans
-retain v3 and its digest. The plan version, not the agent identity or Core pin,
-prevents an older host from silently building the wrong tree. See
-[build recipe context selection](build-cache.md#cli-executor-selection).
-`codefly.dev/docker-build-recipe/v5` records support for declared Go module
-downloads (`DockerBuildRecipe.go_module_downloads`). Only plans declaring one
-use v5. A v5 host fetches each declared module graph before any image build,
-supplies it as the named proxy build context, and refuses a declaration it did
-not fetch.
-`codefly.dev/docker-build-recipe/v6` records support for declared git source
-downloads (`DockerBuildRecipe.git_source_downloads`). Only plans declaring one
-use v6, and v6 also covers v5's declarations. A v6 host fetches each declared
+`codefly.dev/docker-build-recipe/v1` is the one recipe contract, and every plan
+states it. Its digest always covers the inventory scope, each recipe's explicit
+context root (see
+[build recipe context selection](build-cache.md#cli-executor-selection)), its
+declared Go module downloads (`DockerBuildRecipe.go_module_downloads`) and its
+declared git source downloads (`DockerBuildRecipe.git_source_downloads`),
+declared or not. A host fetches each declared module graph before any image
+build and supplies it as the named proxy build context, fetches each declared
 commit into a bare mirror at `services.GitSourceMirrorPath(repository)`, under
-`services.GitSourceMirrorRef(commit)`, supplies the mirrors as the named build
-context, and refuses a declaration it did not fetch.
+`services.GitSourceMirrorRef(commit)`, and supplies the mirrors as the named
+build context, and refuses a declaration it did not fetch. A plan stating any
+other contract is refused by name. A plan in an earlier format is refused for
+what it carries, whatever contract it states: one declaring no inventory
+scope, or one whose digest is the one an earlier format computed, which is
+reported as that rather than as a digest mismatch. The plan, not the agent
+identity or Core pin, prevents a host from silently building the wrong tree.
 `runtime-backend-declaration/v1` is explicitly advertised by plugins that own
 the completeness of their `supported_backends`, as above.
 `runtime-init-dependency-mappings/v1` is explicitly advertised by runtimes that

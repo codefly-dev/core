@@ -10,11 +10,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
+	"github.com/codefly-dev/core/localsource"
+
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 
 	"github.com/codefly-dev/core/templates"
 
-	actionsv0 "github.com/codefly-dev/core/generated/go/codefly/actions/v0"
+	actionsv1 "github.com/codefly-dev/core/generated/go/codefly/actions/v1"
 	"github.com/codefly-dev/core/shared"
 	"github.com/codefly-dev/core/wool"
 )
@@ -22,7 +24,8 @@ import (
 const WorkspaceConfigurationName = "workspace.codefly.yaml"
 
 type Workspace struct {
-	Name string `yaml:"name"`
+	selectedModules map[string]*ModuleResolution
+	Name            string `yaml:"name"`
 
 	Description string `yaml:"description,omitempty"`
 
@@ -109,8 +112,8 @@ func (workspace Workspace) MarshalYAML() (any, error) {
 	return resource(workspace), nil
 }
 
-func (workspace *Workspace) Proto(_ context.Context) (*basev0.Workspace, error) {
-	proto := &basev0.Workspace{
+func (workspace *Workspace) Proto(_ context.Context) (*basev1.Workspace, error) {
+	proto := &basev1.Workspace{
 		Name:        workspace.Name,
 		Description: workspace.Description,
 		Layout:      workspace.Layout,
@@ -163,7 +166,7 @@ func NewWorkspace(ctx context.Context, name string, layout string) (*Workspace, 
 }
 
 // CreateWorkspace creates a new Workspace
-func CreateWorkspace(ctx context.Context, action *actionsv0.NewWorkspace) (createdWorkspace *Workspace, result error) {
+func CreateWorkspace(ctx context.Context, action *actionsv1.NewWorkspace) (createdWorkspace *Workspace, result error) {
 	if action == nil {
 		return nil, wool.Get(ctx).In("CreateWorkspace").NewError("workspace action is nil")
 	}
@@ -283,8 +286,26 @@ func LoadWorkspaceFromDir(ctx context.Context, dir string) (*Workspace, error) {
 	if err != nil {
 		return nil, w.Wrap(err)
 	}
+	selection, err := localsource.FromEnv(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ctx = localsource.WithSelection(ctx, selection)
 	if err := workspace.composeWorkspaces(ctx); err != nil {
 		return nil, w.Wrap(err)
+	}
+	if selection != nil {
+		workspace.selectedModules = make(map[string]*ModuleResolution)
+		for _, ref := range workspace.Modules {
+			if ref.Source == "" {
+				continue
+			}
+			resolution, err := selectedModule(selection, ref)
+			if err != nil {
+				return nil, err
+			}
+			workspace.selectedModules[ref.Name] = resolution
+		}
 	}
 	if err := workspace.validateSolutionGroups(); err != nil {
 		return nil, w.Wrap(err)
@@ -653,6 +674,9 @@ func (workspace *Workspace) ModulesNames() []string {
 // rel: relative path
 // /abs: absolute path
 func (workspace *Workspace) ModulePath(ctx context.Context, ref *ModuleReference) string {
+	if r := workspace.selectedModules[ref.Name]; r != nil {
+		return r.Dir
+	}
 	w := wool.Get(ctx).In("Workspace::ModulePath", wool.Field("module ref", ref))
 	if ref.PathOverride == nil {
 		p := workspace.layout.ModulePath(ref.Name)

@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/codefly-dev/core/discovery"
-	basev0 "github.com/codefly-dev/core/generated/go/codefly/base/v0"
+	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	"github.com/codefly-dev/core/languages"
 	"github.com/codefly-dev/core/resources"
 	runners "github.com/codefly-dev/core/runners/base"
@@ -45,7 +45,7 @@ var (
 // local-first order (native wins when the toolchain is present).
 //
 // nil-safe. Returns a fresh RuntimeContext — callers assign it to their struct.
-func SetGoRuntimeContext(runtimeContext *basev0.RuntimeContext) *basev0.RuntimeContext {
+func SetGoRuntimeContext(runtimeContext *basev1.RuntimeContext) *basev1.RuntimeContext {
 	if runtimeContext != nil && runtimeContext.Kind == resources.RuntimeContextContainer {
 		return resources.NewRuntimeContextContainer()
 	}
@@ -71,7 +71,7 @@ type RunnerConfig struct {
 
 // CreateRunner creates a GoRunnerEnvironment based on the runtime context.
 // For container runtimes, the caller is responsible for port bindings (agent-specific).
-func CreateRunner(ctx context.Context, runtimeCtx *basev0.RuntimeContext, cfg RunnerConfig) (*GoRunnerEnvironment, error) {
+func CreateRunner(ctx context.Context, runtimeCtx *basev1.RuntimeContext, cfg RunnerConfig) (*GoRunnerEnvironment, error) {
 	w := wool.Get(ctx).In("golang.CreateRunner")
 	if runtimeCtx == nil {
 		return nil, w.NewError("runtime context is nil")
@@ -93,6 +93,12 @@ func CreateRunner(ctx context.Context, runtimeCtx *basev0.RuntimeContext, cfg Ru
 		env, err = NewDockerGoRunner(ctx, cfg.RuntimeImage, cfg.WorkspacePath, sourceRelative, cfg.UniqueName)
 		if err != nil {
 			return nil, w.Wrapf(err, "cannot create docker runner")
+		}
+		// The service directory holds what the code reads beside itself
+		// (configurations, contract surfaces); a composed service's lies
+		// outside the workspace mount like its code does.
+		if err := env.WithSourceRoot(path.Join(cfg.WorkspacePath, cfg.RelativeSource)); err != nil {
+			return nil, w.Wrapf(err, "cannot give the container the service directory")
 		}
 		// Mount service.codefly.yaml into the container root.
 		env.WithFile(path.Join(cfg.WorkspacePath, cfg.RelativeSource, "service.codefly.yaml"), "/service.codefly.yaml")
@@ -319,9 +325,7 @@ func RunGoTests(ctx context.Context, env *GoRunnerEnvironment, sourceLocation st
 	// parent repository may carry a go.work that deliberately omits a newly
 	// generated standalone service; inheriting it here makes `codefly test`
 	// fail before it can discover any tests.
-	if !env.withGoWorkspace {
-		proc.WithEnvironmentVariables(ctx, resources.Env("GOWORK", "off"))
-	}
+	env.configureGoWorkspace(ctx, proc)
 
 	runErr := proc.Run(ctx)
 	rawOutput := capture.String()
@@ -410,9 +414,7 @@ func RunGoBuild(ctx context.Context, env *GoRunnerEnvironment, sourceLocation st
 	proc.WithOutput(&capture)
 	proc.WithDir(sourceLocation)
 	proc.WithEnvironmentVariables(ctx, envVars...)
-	if !env.withGoWorkspace {
-		proc.WithEnvironmentVariables(ctx, resources.Env("GOWORK", "off"))
-	}
+	env.configureGoWorkspace(ctx, proc)
 
 	runErr := proc.Run(ctx)
 	return capture.String(), runErr
@@ -446,9 +448,7 @@ func RunGoLint(ctx context.Context, env *GoRunnerEnvironment, sourceLocation str
 	proc.WithOutput(&capture)
 	proc.WithDir(sourceLocation)
 	proc.WithEnvironmentVariables(ctx, envVars...)
-	if !env.withGoWorkspace {
-		proc.WithEnvironmentVariables(ctx, resources.Env("GOWORK", "off"))
-	}
+	env.configureGoWorkspace(ctx, proc)
 
 	runErr := proc.Run(ctx)
 	return capture.String(), runErr
@@ -473,7 +473,7 @@ func isPackagePath(s string) bool {
 }
 
 // DestroyGoRuntime cleans up cache and shuts down container runtime if applicable.
-func DestroyGoRuntime(ctx context.Context, runtimeCtx *basev0.RuntimeContext, runtimeImage *resources.DockerImage, cacheLocation, workspacePath, relativeSource, uniqueName string) error {
+func DestroyGoRuntime(ctx context.Context, runtimeCtx *basev1.RuntimeContext, runtimeImage *resources.DockerImage, cacheLocation, workspacePath, relativeSource, uniqueName string) error {
 	_ = shared.EmptyDir(ctx, cacheLocation)
 	if runtimeCtx.Kind == resources.RuntimeContextContainer {
 		return dockerrun.ShutdownNamedContainer(ctx, fmt.Sprintf("goland-%s", uniqueName))

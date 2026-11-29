@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	solutionv0 "github.com/codefly-dev/core/generated/go/codefly/services/solution/v0"
+	solutionv1 "github.com/codefly-dev/core/generated/go/codefly/services/solution/v1"
 	"github.com/codefly-dev/core/solution/manifest"
 	"github.com/stretchr/testify/require"
 )
@@ -38,7 +38,7 @@ func TestManifestRejectsUnknownFieldAndMultipleDocuments(t *testing.T) {
 	_, err := manifest.Load([]byte(validManifest + "\nunknown_field: true\n"))
 	require.ErrorContains(t, err, "field unknown_field not found")
 
-	_, err = manifest.Load([]byte(validManifest + "\n---\nschema_version: codefly.solution-manifest/v0\n"))
+	_, err = manifest.Load([]byte(validManifest + "\n---\nschema_version: codefly.solution-manifest/v1\n"))
 	require.ErrorContains(t, err, "multiple YAML documents")
 }
 
@@ -49,10 +49,10 @@ func TestManifestRejectsBadIdentity(t *testing.T) {
 		message string
 	}{
 		{"schema version", func(s string) string {
-			return strings.Replace(s, "schema_version: codefly.solution-manifest/v0", "schema_version: codefly.solution-manifest/v9", 1)
+			return strings.Replace(s, "schema_version: codefly.solution-manifest/v1", "schema_version: codefly.solution-manifest/v9", 1)
 		}, "unsupported solution manifest schema version"},
 		{"protocol version", func(s string) string {
-			return strings.Replace(s, "protocol_version: codefly.solution/v0", "protocol_version: codefly.solution/v9", 1)
+			return strings.Replace(s, "protocol_version: codefly.solution/v1", "protocol_version: codefly.solution/v9", 1)
 		}, "unsupported solution protocol version"},
 		{"agent kind", func(s string) string {
 			return strings.Replace(s, "kind: codefly:solution", "kind: codefly:provider", 1)
@@ -209,20 +209,20 @@ func TestAdmitInformationBindsCapabilitiesToPackagedManifest(t *testing.T) {
 	digest, err := packaged.Digest()
 	require.NoError(t, err)
 
-	info := func(d string, caps *solutionv0.SolutionCapabilities) *solutionv0.GetSolutionInformationResponse {
-		return &solutionv0.GetSolutionInformationResponse{
-			Artifact:     &solutionv0.SolutionArtifact{ManifestDigest: d},
+	info := func(d string, caps *solutionv1.SolutionCapabilities) *solutionv1.GetSolutionInformationResponse {
+		return &solutionv1.GetSolutionInformationResponse{
+			Artifact:     &solutionv1.SolutionArtifact{ManifestDigest: d},
 			Capabilities: caps,
 		}
 	}
-	allCaps := &solutionv0.SolutionCapabilities{
+	allCaps := &solutionv1.SolutionCapabilities{
 		SupportsCreate: true, SupportsUpdate: true, SupportsPackage: true, SupportsRender: true,
 	}
 
 	require.NoError(t, packaged.AdmitInformation(info(digest, allCaps)))
 
 	// A runtime may implement a strict subset of the declared operations.
-	require.NoError(t, packaged.AdmitInformation(info(digest, &solutionv0.SolutionCapabilities{SupportsCreate: true})))
+	require.NoError(t, packaged.AdmitInformation(info(digest, &solutionv1.SolutionCapabilities{SupportsCreate: true})))
 	// Advertising nothing is a valid subset.
 	require.NoError(t, packaged.AdmitInformation(info(digest, nil)))
 
@@ -245,8 +245,8 @@ func TestAdmitInformationBindsCapabilitiesToPackagedManifest(t *testing.T) {
 }
 
 const validManifest = `
-schema_version: codefly.solution-manifest/v0
-protocol_version: codefly.solution/v0
+schema_version: codefly.solution-manifest/v1
+protocol_version: codefly.solution/v1
 agent:
   kind: codefly:solution
   publisher: codefly.dev

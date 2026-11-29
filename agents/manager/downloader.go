@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codefly-dev/core/localsource"
+
 	"github.com/cheggaaa/pb/v3"
 	"github.com/codefly-dev/core/resources"
 	"github.com/codefly-dev/core/shared"
@@ -122,6 +124,15 @@ func releaseDigestFile(executable string) string {
 	return filepath.Join(filepath.Dir(executable), "."+filepath.Base(executable)+".sha256")
 }
 
+// removeReleaseDigest can race with another process reconciling the same record.
+func removeReleaseDigest(executable string) error {
+	err := os.Remove(releaseDigestFile(executable))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
 // InstalledReleaseDigest reads the digest an agent was installed from its
 // release with: the hex SHA-256 of its executable at install time. It is ""
 // with no error when the agent is cached but was never installed from a release
@@ -220,7 +231,7 @@ func installRecordedExecutable(staged, target, digest string) error {
 		return err
 	}
 	defer os.Remove(record)
-	if err := os.Remove(releaseDigestFile(target)); err != nil && !os.IsNotExist(err) {
+	if err := removeReleaseDigest(target); err != nil {
 		return err
 	}
 	if err := os.Rename(staged, target); err != nil {
@@ -230,6 +241,13 @@ func installRecordedExecutable(staged, target, digest string) error {
 }
 
 func Download(ctx context.Context, p *resources.Agent) error {
+	selection, err := localsource.FromEnv(ctx)
+	if err != nil {
+		return err
+	}
+	if selection != nil {
+		return fmt.Errorf("cannot download %s in local source mode: build the selected checkout", p.Unique())
+	}
 	w := wool.Get(ctx).In("agents.Download", wool.Field("agent", p.Identifier()))
 	registration, err := resources.AgentKindRegistrationFor(p.Kind)
 	if err != nil {

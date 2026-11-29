@@ -1188,7 +1188,7 @@ Until a production sink exists:
 Add:
 
 ```text
-codefly/services/provider/v0/provider.proto
+codefly/services/provider/v1/provider.proto
 ```
 
 The provider service is a typed leaf capability, like Toolbox, rather than an
@@ -2586,7 +2586,7 @@ are complete.
 Eight issues are the minimum that preserves independent review and genuine
 parallel work:
 
-1. **F1 — Provider kind, protocol v0, manifest/artifact format, and generic
+1. **F1 — Provider kind, protocol v1, manifest/artifact format, and generic
    contract registry** (`codefly-dev/core`, with a linked CLI routing
    checklist).
 2. **F2 — Host HTTP broker, credential handles, response filtering/capture,
@@ -2620,7 +2620,7 @@ repositories, vendor accounts, and acceptance suites. Their operational
 account/credential/domain prerequisites are checklists inside S1-S3, not
 additional GitHub issues.
 
-The protocol v0 baseline opens for parallel provider work after S1, but it is
+The protocol v1 baseline opens for parallel provider work after S1, but it is
 not declared stable until S1-S3 all pass the cross-provider matrix. H1 research
 may overlap provider work; production mutation cannot complete before real
 provider behavior has qualified its state, sink, rotation, and recovery
@@ -2779,9 +2779,9 @@ does not remove the Codefly provider binding and projection contract.
 
 Codefly sources reviewed:
 
-- `core/proto/codefly/base/v0/agent.proto`
-- `core/proto/codefly/base/v0/configuration.proto`
-- `core/proto/codefly/base/v0/failure.proto`
+- `core/proto/codefly/base/v1/agent.proto`
+- `core/proto/codefly/base/v1/configuration.proto`
+- `core/proto/codefly/base/v1/failure.proto`
 - `core/resources/agent.go`
 - `core/resources/environment.go`
 - `core/resources/toolbox.go`
