@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -99,7 +100,18 @@ func Docker(ctx context.Context, image string) (*Result, error) {
 			return nil, fmt.Errorf("Trivy database was reset again after a corrupt audit retry: %w", retryErr)
 		}
 	}
-	res.Findings = parseTrivy(out)
+	findings, parseErr := parseTrivy(out)
+	if parseErr != nil {
+		// The scanner said something that is not a report. Its exit status is
+		// the best account of why, so it goes with the refusal.
+		return nil, errors.Join(fmt.Errorf("trivy audit of %s produced no report: %w", image, parseErr), err)
+	}
+	if err != nil && len(findings) == 0 {
+		// A failed scan that still printed a report shell lists nothing, and
+		// "nothing listed" must not be read as "nothing found".
+		return nil, fmt.Errorf("trivy audit of %s failed without reporting a finding: %w", image, err)
+	}
+	res.Findings = findings
 	return res, nil
 }
 
@@ -120,7 +132,11 @@ func lockTrivyCache(ctx context.Context, cache string) (*flock.Flock, error) {
 
 // trivyOutput captures the subset of `trivy image --format json` we need.
 type trivyOutput struct {
-	Results []struct {
+	// SchemaVersion is in every report Trivy writes, and in nothing else it
+	// prints: it is what tells a report with no findings from a JSON document
+	// that is not a report at all.
+	SchemaVersion int `json:"SchemaVersion"`
+	Results       []struct {
 		Target          string `json:"Target"`
 		Vulnerabilities []struct {
 			VulnerabilityID  string `json:"VulnerabilityID"`
@@ -134,13 +150,24 @@ type trivyOutput struct {
 	} `json:"Results"`
 }
 
-func parseTrivy(out []byte) []*builderv1.AuditFinding {
-	if len(out) == 0 {
-		return nil
+// parseTrivy reads one Trivy JSON report. Anything else is an error: empty
+// output, a diagnostic, a truncated document or JSON of another shape used to
+// parse as "no findings", which an audit reports as CLEAN — a scan that could
+// not pull its image passed for a scan that found nothing.
+func parseTrivy(out []byte) ([]*builderv1.AuditFinding, error) {
+	if len(bytes.TrimSpace(out)) == 0 {
+		return nil, errors.New("the scanner printed nothing")
 	}
 	var t trivyOutput
-	if err := json.Unmarshal(out, &t); err != nil {
-		return nil
+	decoder := json.NewDecoder(bytes.NewReader(out))
+	if err := decoder.Decode(&t); err != nil {
+		return nil, fmt.Errorf("the scanner's output is not a JSON report: %w", err)
+	}
+	if decoder.More() {
+		return nil, errors.New("the scanner's output continues after its JSON report")
+	}
+	if t.SchemaVersion == 0 {
+		return nil, errors.New("the scanner's JSON carries no SchemaVersion, so it is not a Trivy report")
 	}
 	var findings []*builderv1.AuditFinding
 	for _, r := range t.Results {
@@ -156,7 +183,7 @@ func parseTrivy(out []byte) []*builderv1.AuditFinding {
 			})
 		}
 	}
-	return findings
+	return findings, nil
 }
 
 func trivySeverity(s string) builderv1.AuditFinding_Severity {

@@ -56,7 +56,11 @@ fi
 func TestGolangUsesManagedScannerWhenOnlyGoIsAvailable(t *testing.T) {
 	bin := t.TempDir()
 	goPath := filepath.Join(bin, "go")
-	if err := os.WriteFile(goPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	// What a clean run prints: the configuration message that opens every
+	// govulncheck stream, and no finding. A scanner that prints nothing has
+	// not scanned (TestGolangRefusesAScanThatDidNotFinish).
+	script := "#!/bin/sh\ncase \"$1\" in run) echo '{\"config\":{\"scanner_name\":\"govulncheck\"}}';; esac\nexit 0\n"
+	if err := os.WriteFile(goPath, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
@@ -118,7 +122,8 @@ printf '%s\n' '{"dependencies":[]}'
 
 func TestParseGovulncheck_findings(t *testing.T) {
 	// Two-line stream: an OSV record followed by a finding referring to it.
-	out := `{"osv":{"id":"GO-2024-2887","summary":"Stack exhaustion in net/http","aliases":["CVE-2024-34155"]}}
+	out := `{"config":{"protocol_version":"v1.0.0","scanner_name":"govulncheck","scanner_version":"v1.6.0"}}
+{"osv":{"id":"GO-2024-2887","summary":"Stack exhaustion in net/http","aliases":["CVE-2024-34155"]}}
 {"finding":{"osv":"GO-2024-2887","fixed_version":"v1.22.7","trace":[{"module":"std","version":"go1.22.5","package":"net/http","function":"net/http.(*http2serverConn).canonicalHeader"}]}}
 `
 	findings, err := runGovulncheckParse(out)
@@ -138,7 +143,8 @@ func TestParseGovulncheck_findings(t *testing.T) {
 }
 
 func TestParseGovulncheckDeduplicatesReachableCallTraces(t *testing.T) {
-	out := `{"finding":{"osv":"GO-2026-4883","trace":[{"module":"github.com/docker/docker","version":"v28.5.2","package":"github.com/docker/docker/client","function":"github.com/docker/docker/client.(*Client).ContainerCreate"}]}}
+	out := `{"config":{"protocol_version":"v1.0.0","scanner_name":"govulncheck","scanner_version":"v1.6.0"}}
+{"finding":{"osv":"GO-2026-4883","trace":[{"module":"github.com/docker/docker","version":"v28.5.2","package":"github.com/docker/docker/client","function":"github.com/docker/docker/client.(*Client).ContainerCreate"}]}}
 {"finding":{"osv":"GO-2026-4883","fixed_version":"v28.5.3","trace":[{"module":"github.com/docker/docker","version":"v28.5.2","package":"github.com/docker/docker/daemon","function":"github.com/docker/docker/daemon.(*Daemon).ContainerCreate"}]}}
 {"osv":{"id":"GO-2026-4883","summary":"Docker authorization bypass"}}
 `
@@ -156,7 +162,8 @@ func TestParseGovulncheckDeduplicatesReachableCallTraces(t *testing.T) {
 }
 
 func TestParseGovulncheckIgnoresInventoryOnlyFindings(t *testing.T) {
-	out := `{"osv":{"id":"GO-MODULE","summary":"module inventory only"}}
+	out := `{"config":{"protocol_version":"v1.0.0","scanner_name":"govulncheck","scanner_version":"v1.6.0"}}
+{"osv":{"id":"GO-MODULE","summary":"module inventory only"}}
 {"finding":{"osv":"GO-MODULE","trace":[{"module":"golang.org/x/crypto","version":"v0.53.0"}]}}
 {"osv":{"id":"GO-PACKAGE","summary":"package inventory only"}}
 {"finding":{"osv":"GO-PACKAGE","trace":[{"module":"example.com/dependency","version":"v1.2.3","package":"example.com/dependency/unsafe"}]}}
@@ -305,6 +312,7 @@ func TestParseUVTreeOutdated(t *testing.T) {
 
 func TestParseTrivy(t *testing.T) {
 	out := []byte(`{
+		"SchemaVersion": 2,
 		"Results": [{
 			"Target": "postgres:16",
 			"Vulnerabilities": [{
@@ -318,7 +326,10 @@ func TestParseTrivy(t *testing.T) {
 			}]
 		}]
 	}`)
-	findings := parseTrivy(out)
+	findings, err := parseTrivy(out)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(findings) != 1 || findings[0].Severity != builderv1.AuditFinding_HIGH {
 		t.Fatalf("finding wrong: %+v", findings)
 	}
