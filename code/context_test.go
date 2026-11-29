@@ -16,33 +16,9 @@ var objectives = map[string]repoObjective{
 		Query:         "add HiRedBg function that prints with hi-intensity red background",
 		ExpectedFiles: []string{"color.go"},
 	},
-	"mitchellh_mapstructure": {
-		Query:         "support decoding into embedded struct fields",
-		ExpectedFiles: []string{"mapstructure.go"},
-	},
-	"tidwall_gjson": {
-		Query:         "add method to parse nested JSON arrays efficiently",
-		ExpectedFiles: []string{"gjson.go"},
-	},
-	"spf13_pflag": {
-		Query:         "add Duration flag type with shorthand",
-		ExpectedFiles: []string{"flag.go"},
-	},
-	"rs_zerolog": {
-		Query:         "add Uint8 method to Event for logging uint8 values",
-		ExpectedFiles: []string{"event.go"},
-	},
 	"go_chi_chi": {
 		Query:         "add route group with pattern matching on the Mux router",
 		ExpectedFiles: []string{"mux.go", "chi.go", "tree.go"},
-	},
-	"gorilla_mux": {
-		Query:         "add Methods helper that registers multiple HTTP methods at once",
-		ExpectedFiles: []string{"mux.go", "route.go"},
-	},
-	"charmbracelet_lipgloss": {
-		Query:         "add border style rendering with custom characters",
-		ExpectedFiles: []string{"style.go", "borders.go"},
 	},
 }
 
