@@ -12,7 +12,12 @@ threshold:
 
   package: 0
 
-  total: 20
+  # A floor a few points under what the gate measures (72.3% on main,
+  # 2026-11-27, run 46083028537), so a change that drops a tested area fails
+  # here instead of passing a floor nothing could reach. Raise it as the
+  # measured number rises; it is a ratchet, not a target. The number is this
+  # file's own: `exclude` below takes `agents` and generated code out of it.
+  total: 68
 
 # Holds regexp rules which will override thresholds for matched files or packages using their paths.
 #
