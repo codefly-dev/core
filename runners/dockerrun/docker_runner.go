@@ -1543,13 +1543,20 @@ func (proc *DockerProc) prepareCommand() []string {
 	// Positional parameters preserve every argument exactly and avoid shell
 	// interpolation. exec replaces the wrapper, so signals and exit status
 	// remain those of the requested process.
-	wrapper := []string{
-		"/bin/sh", "-c",
-		`umask 077; printf '%s\n' "$$" > "$1"; shift; exec "$@"`,
-		"codefly-exec", proc.pidFile,
-	}
+	wrapper := []string{"/bin/sh", "-c", pidFileWrapperScript, "codefly-exec", proc.pidFile}
 	return append(wrapper, proc.cmd...)
 }
+
+// pidFileWrapperScript records the wrapper shell's PID in "$1" and then execs
+// the remaining arguments, so the recorded PID is the requested process's.
+//
+// The 077 umask protects the PID file only, so it is confined to a subshell:
+// set in the wrapper shell itself it would be inherited through exec, and the
+// requested process would create every file owner-only (an npm install record
+// written 0600 by root is unreadable by the host user of a bind mount). "$$"
+// inside the subshell still expands to the wrapper shell's PID (POSIX: "$$" in
+// a subshell is the PID of the invoking shell), not the subshell's.
+const pidFileWrapperScript = `(umask 077; printf '%s\n' "$$" > "$1"); shift; exec "$@"`
 
 func (proc *DockerProc) start(ctx context.Context) error {
 	w := wool.Get(ctx).In("DockerProc.start")

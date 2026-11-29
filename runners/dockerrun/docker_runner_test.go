@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -314,6 +315,95 @@ func TestDockerProcWithoutPipes(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Contains(t, output.Snapshot(), "hello from docker")
+}
+
+// TestDockerProcPIDFileUmaskDoesNotLeak runs a real exec through the PID
+// wrapper. The PID file stays owner-only and holds the PID of the process that
+// ends up running, and a file that process creates gets the container's
+// default umask (0644 under the usual 0022): the wrapper's 077 used to be inherited through exec, so
+// everything a container process wrote (an npm install record, for one) was
+// 0600 and unreadable by the host user of a bind mount.
+func TestDockerProcPIDFileUmaskDoesNotLeak(t *testing.T) {
+	requireDocker(t)
+	wool.SetGlobalLogLevel(wool.DEBUG)
+	ctx := context.Background()
+
+	name := fmt.Sprintf("test-umask-%d", time.Now().UnixMilli())
+	env, err := dockerrun.NewDockerEnvironment(ctx, resources.NewDockerImage("alpine:3.19.1"), shared.Must(shared.SolvePath("testdata")), name)
+	require.NoError(t, err)
+	defer func() {
+		_ = env.Shutdown(ctx)
+	}()
+
+	env.WithPause()
+	require.NoError(t, env.Init(ctx))
+
+	// The baseline is what this engine gives an exec that does not go through
+	// the wrapper (WaitOn skips it): 0022 on a stock Linux engine, 0000 on
+	// some desktop engines. It only has to differ from the PID file's 0077.
+	baselineOut := shared.NewSliceWriter()
+	baselineProc, err := env.NewProcess("sh", "-c", "umask")
+	require.NoError(t, err)
+	baselineProc.WaitOn("sh")
+	baselineProc.WithOutput(baselineOut)
+	require.NoError(t, baselineProc.Run(ctx))
+	baseline := strings.TrimSpace(strings.Join(baselineOut.Snapshot(), ""))
+	mask, err := strconv.ParseUint(baseline, 8, 32)
+	require.NoError(t, err, "container default umask %q", baseline)
+	require.NotEqual(t, uint64(0o077), mask, "the container default umask equals the PID-file umask; this test cannot tell them apart")
+	wantCreatedMode := fmt.Sprintf("%o", 0o666&^mask)
+
+	// This is the first wrapped exec in a fresh container, so the glob matches exactly
+	// its own PID file. The trailing sleep keeps the shell (PID "$$") alive
+	// for FindPid.
+	script := `echo "self=$$"
+echo "recorded=$(cat /tmp/.codefly-exec-*.pid)"
+echo "pidfile-mode=$(stat -c %a /tmp/.codefly-exec-*.pid)"
+: > /tmp/created-by-command
+echo "created-mode=$(stat -c %a /tmp/created-by-command)"
+echo "umask=$(umask)"
+echo done
+sleep 30
+:`
+	proc, err := env.NewProcess("sh", "-c", script)
+	require.NoError(t, err)
+	output := shared.NewSliceWriter()
+	proc.WithOutput(output)
+	require.NoError(t, proc.Start(ctx))
+	defer func() {
+		_ = proc.Stop(ctx)
+	}()
+
+	values := map[string]string{}
+	require.Eventually(t, func() bool {
+		for _, line := range output.Snapshot() {
+			for _, entry := range strings.Split(line, "\n") {
+				entry = strings.TrimSpace(entry)
+				if key, value, ok := strings.Cut(entry, "="); ok {
+					values[key] = value
+				}
+				if entry == "done" {
+					return true
+				}
+			}
+		}
+		return false
+	}, 20*time.Second, 200*time.Millisecond, "the wrapped command did not report")
+
+	require.Equal(t, "600", values["pidfile-mode"], "the PID file must stay owner-only")
+	require.Equal(t, baseline, values["umask"], "the PID-file umask leaked into the command")
+	require.Equal(t, wantCreatedMode, values["created-mode"], "a file the command creates must get the container's default umask")
+	require.NotEmpty(t, values["self"])
+	require.Equal(t, values["self"], values["recorded"], "the PID file must hold the PID of the process that ends up running")
+
+	type pidFinder interface {
+		FindPid(ctx context.Context) (int, error)
+	}
+	finder, ok := proc.(pidFinder)
+	require.True(t, ok, "docker process exposes FindPid")
+	pid, err := finder.FindPid(ctx)
+	require.NoError(t, err)
+	require.Equal(t, values["self"], fmt.Sprint(pid), "FindPid must resolve the running process from the PID file")
 }
 
 // TestDockerProcWaitReturnsExitError verifies Wait honors the Proc.Wait

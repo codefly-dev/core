@@ -21,11 +21,38 @@ import (
 // Result is the language-agnostic shape returned by every Scan*
 // function. Tool identifies what produced it ("govulncheck+go-list-u",
 // "npm-audit+outdated", "uv-export+pip-audit", "osv-scanner", or "trivy").
+//
+// NotAudited lists what the scanner was deliberately not given. An empty
+// Findings therefore means "nothing known against everything that was
+// audited", and NotAudited is the rest: a caller must report it rather than
+// present the result as covering the whole dependency set.
 type Result struct {
-	Findings []*builderv1.AuditFinding
-	Outdated []*builderv1.OutdatedDep
-	Tool     string
-	Language string
+	Findings   []*builderv1.AuditFinding
+	Outdated   []*builderv1.OutdatedDep
+	NotAudited []NotAudited
+	Tool       string
+	Language   string
+}
+
+// NotAudited is one locked requirement withheld from the scanner, and why.
+type NotAudited struct {
+	// Requirement is the requirement exactly as locked.
+	Requirement string
+	// Reason says why no scanner could assess it.
+	Reason string
+}
+
+// NotAuditedMessage is the human-readable account of NotAudited, or "" when
+// every requirement was audited.
+func (r *Result) NotAuditedMessage() string {
+	if r == nil || len(r.NotAudited) == 0 {
+		return ""
+	}
+	entries := make([]string, 0, len(r.NotAudited))
+	for _, excluded := range r.NotAudited {
+		entries = append(entries, fmt.Sprintf("%s (%s)", excluded.Requirement, excluded.Reason))
+	}
+	return fmt.Sprintf("not audited: %s", strings.Join(entries, "; "))
 }
 
 // runCmd executes cmd in dir and returns its STDOUT (only). stderr is captured

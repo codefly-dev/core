@@ -345,6 +345,23 @@ func (s *BuilderWrapper) AuditResponse(req *builderv1.AuditRequest, findings []*
 	}, nil
 }
 
+// AuditResult builds the AuditResponse for a completed scan. Requirements the
+// scanner was not given (result.NotAudited) are named in the status message, so
+// a clean state is never read as covering dependencies nobody assessed.
+func (s *BuilderWrapper) AuditResult(req *builderv1.AuditRequest, result *serviceaudit.Result) (*builderv1.AuditResponse, error) {
+	response, err := s.AuditResponse(req, result.Findings, result.Outdated, result.Tool, result.Language)
+	if err != nil {
+		return nil, err
+	}
+	if note := result.NotAuditedMessage(); note != "" {
+		if response.State.Message != "" {
+			note = response.State.Message + "; " + note
+		}
+		response.State.Message = note
+	}
+	return response, nil
+}
+
 func (s *BuilderWrapper) AuditError(err error) (*builderv1.AuditResponse, error) {
 	return &builderv1.AuditResponse{
 		State: &builderv1.AuditStatus{State: builderv1.AuditStatus_ERROR, Message: err.Error(), Failure: operationFailure("builder.audit", err, err.Error())},
@@ -371,7 +388,7 @@ func (s *BuilderWrapper) AuditContainer(ctx context.Context, req *builderv1.Audi
 	if err != nil {
 		return s.AuditError(err)
 	}
-	return s.AuditResponse(req, result.Findings, result.Outdated, result.Tool, result.Language)
+	return s.AuditResult(req, result)
 }
 
 // SBOMResponse builds a complete, authoritative CycloneDX response.

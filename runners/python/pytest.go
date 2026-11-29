@@ -565,6 +565,17 @@ func writeLastTestOutput(cacheDir, raw string) error {
 	return os.Rename(tmp, path)
 }
 
+// RuffVersion is the exact Ruff release every Core lint runs. Ruff adds and
+// changes rules between releases, so an unpinned "--with ruff" lets a new
+// upstream release add findings to an unchanged project under an already
+// released agent. Moving this constant is the only way the rule set moves.
+const RuffVersion = "0.17.6"
+
+// pythonLintArgs is the uv argument list of the one Ruff invocation Core makes.
+func pythonLintArgs(target string) []string {
+	return []string{"run", "--no-project", "--with", "ruff==" + RuffVersion, "ruff", "check", "--", target}
+}
+
 // RunPythonLint runs read-only Ruff checks and returns the output. target is a
 // service-relative file/directory when present; an option-looking target is
 // rejected by Ruff after the explicit "--" separator rather than being
@@ -577,7 +588,7 @@ func RunPythonLint(ctx context.Context, sourceDir string, targets ...string) (st
 	// Ruff configuration is still discovered from sourceDir, but uv's project
 	// mode is disabled so a read-only lint never creates uv.lock or .venv in
 	// the checkout.
-	cmd := exec.CommandContext(ctx, "uv", "run", "--no-project", "--with", "ruff", "ruff", "check", "--", target)
+	cmd := exec.CommandContext(ctx, "uv", pythonLintArgs(target)...)
 	cmd.Dir = sourceDir
 	var out bytes.Buffer
 	cmd.Stdout = &out
