@@ -542,3 +542,39 @@ func TestCombinePytestK(t *testing.T) {
 		}
 	}
 }
+
+// TestRunPythonLintRunsThePinnedRuff drives RunPythonLint against a uv that
+// records its arguments: the lint must request exactly RuffVersion, never a
+// floating "ruff", so a new Ruff release cannot change the rule set under a
+// released agent.
+func TestRunPythonLintRunsThePinnedRuff(t *testing.T) {
+	if RuffVersion != "0.17.6" {
+		t.Fatalf("RuffVersion = %q; moving the pin changes the lint rule set for every Python agent, so update this test with it deliberately", RuffVersion)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "uv"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+
+	for _, tc := range []struct {
+		name    string
+		targets []string
+		target  string
+	}{
+		{name: "whole project", target: "."},
+		{name: "one target", targets: []string{"src/app.py"}, target: "src/app.py"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := RunPythonLint(context.Background(), t.TempDir(), tc.targets...)
+			if err != nil {
+				t.Fatalf("RunPythonLint: %v\n%s", err, out)
+			}
+			want := []string{"run", "--no-project", "--with", "ruff==0.17.6", "ruff", "check", "--", tc.target}
+			got := strings.Split(strings.TrimSpace(out), "\n")
+			if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+				t.Fatalf("uv arguments = %q, want %q", got, want)
+			}
+		})
+	}
+}
