@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codefly-dev/core/internal/racehelper"
 	"github.com/codefly-dev/core/resources"
 	"github.com/codefly-dev/core/runners/recoveryscope"
 	"github.com/moby/moby/api/types/container"
@@ -153,7 +154,7 @@ func TestContainerRecoveryScopeAgentProcess(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(recoveryscope.EnvironmentVariable, tc.marker)
 			cmd := exec.Command(os.Args[0], "-test.run=^TestContainerRecoveryScopeAgentProcess$")
-			cmd.Env = append(os.Environ(), "RECOVERY_SCOPE_AGENT_TEST=1")
+			cmd.Env = append(racehelper.Env(os.Environ()), "RECOVERY_SCOPE_AGENT_TEST=1")
 			output, err := cmd.Output()
 			if tc.wantError {
 				require.Error(t, err, "invalid ownership must refuse container configuration")
@@ -179,7 +180,7 @@ func TestContainerRecoveryScopeSurvivesParentExit(t *testing.T) {
 		require.NoError(t, SetContainerRecoveryScope(scope))
 		SetEphemeralContainers(true)
 		cmd := exec.Command(os.Args[0], "-test.run=^TestContainerRecoveryScopeSurvivesParentExit$")
-		cmd.Env = append(os.Environ(), "RECOVERY_PARENT_EXIT_ROLE=agent")
+		cmd.Env = append(racehelper.Env(os.Environ()), "RECOVERY_PARENT_EXIT_ROLE=agent")
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		require.NoError(t, cmd.Start())
 		require.Eventually(t, func() bool { _, err := os.Stat(ready); return err == nil }, 5*time.Second, time.Millisecond)
@@ -199,7 +200,7 @@ func TestContainerRecoveryScopeSurvivesParentExit(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, SetContainerRecoveryScope(scope))
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestContainerRecoveryScopeSurvivesParentExit$")
-	cmd.Env = append(os.Environ(), "RECOVERY_PARENT_EXIT_ROLE=parent", "RECOVERY_PARENT_EXIT_READY="+filepath.Join(t.TempDir(), "ready"))
+	cmd.Env = append(racehelper.Env(os.Environ()), "RECOVERY_PARENT_EXIT_ROLE=parent", "RECOVERY_PARENT_EXIT_READY="+filepath.Join(t.TempDir(), "ready"))
 	output, err := cmd.Output()
 	require.NoError(t, err)
 	labels := map[string]string{}
