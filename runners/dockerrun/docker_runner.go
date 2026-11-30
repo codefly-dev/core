@@ -1753,6 +1753,9 @@ func (proc *DockerProc) settleStop(ctx context.Context) error {
 	}
 	exited, pid, err := gone(time.Now().Add(dockerStopTermGrace))
 	if err != nil {
+		if containerGone(err) {
+			return nil
+		}
 		return w.Wrapf(err, "cannot confirm the process stopped")
 	}
 	if exited {
@@ -1765,12 +1768,24 @@ func (proc *DockerProc) settleStop(ctx context.Context) error {
 	deadline, _ := ctx.Deadline()
 	exited, pid, err = gone(deadline)
 	if err != nil {
+		if containerGone(err) {
+			return nil
+		}
 		return w.Wrapf(err, "cannot confirm the process was killed")
 	}
 	if !exited {
 		return w.NewError("process %d survived SIGKILL", pid)
 	}
 	return nil
+}
+
+// containerGone reports that the container went away with the process it ran
+// (its main process exited, or a teardown raced this one): the daemon answers
+// not-found for a removed container and conflict for a stopped one. Nothing is
+// left to stop then. Every other failure, a spent deadline included, still
+// leaves the process unaccounted for and is reported.
+func containerGone(err error) bool {
+	return errdefs.IsNotFound(err) || errdefs.IsConflict(err)
 }
 
 func (proc *DockerProc) stop(ctx context.Context, pid int, force bool) error {
