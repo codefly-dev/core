@@ -101,7 +101,8 @@ func TestModuleArtifactStrictDeclarationsAndLiteralTransition(t *testing.T) {
 		`{"schemaVersion":1,"bindings":[{"configuration":"g","key":"K","source":{"module":"m","path":"../outside"}}]}`,
 		`{"schemaVersion":1,"bindings":[{"configuration":"g","key":"K","source":{"module":"m","path":"x"}},{"configuration":"G","key":"k","source":{"module":"m","path":"x"}}]}`,
 		`{"schemaVersion":1,"bindings":[{"configuration":"g","key":"K","resolvedModuleArtifact":{}}]}`,
-		strings.Repeat(" ", maxModuleArtifactDeclarationBytes+1),
+		// Valid in every other way, so only the size refuses it.
+		`{"schemaVersion":1}` + strings.Repeat(" ", maxModuleArtifactDeclarationBytes),
 	} {
 		t.Run(contents[:min(35, len(contents))], func(t *testing.T) {
 			dir := t.TempDir()
@@ -111,6 +112,13 @@ func TestModuleArtifactStrictDeclarationsAndLiteralTransition(t *testing.T) {
 			require.NotContains(t, err.Error(), "PRIVATE-CANARY")
 		})
 	}
+	t.Run("the padded declaration is read at the bound", func(t *testing.T) {
+		dir := t.TempDir()
+		atBound := `{"schemaVersion":1}` + strings.Repeat(" ", maxModuleArtifactDeclarationBytes-len(`{"schemaVersion":1}`))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, moduleArtifactsFile), []byte(atBound), 0600))
+		_, err := loadModuleArtifactBindings(t.Context(), dir, nil)
+		require.NoError(t, err)
+	})
 	for _, literal := range []*basev1.ConfigurationValue{{Key: "CONFIG", Value: "public"}, {Key: "CONFIG", Value: ProfileValueMarker, Secret: true}, {Key: "CONFIG", Value: "prefix" + ProfileValueMarker}} {
 		root, _ := artifactFixture(t)
 		_, err := loadModuleArtifactBindings(t.Context(), filepath.Join(root, "configurations/local"), []*basev1.ConfigurationInformation{{Name: "install", ConfigurationValues: []*basev1.ConfigurationValue{literal}}})

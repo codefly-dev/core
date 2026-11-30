@@ -310,8 +310,15 @@ func TestAPreparedValueIsReadStrictly(t *testing.T) {
 
 	_, err = runnable.DecodePrepared(nil)
 	require.ErrorIs(t, err, runnable.ErrInvalid)
-	_, err = runnable.DecodePrepared([]byte(strings.Repeat("x", runnable.MaxPreparedBytes+1)))
+	require.ErrorContains(t, err, "outside (0,")
+	// A document that is valid in every other way, padded past the bound: only
+	// the size can refuse it.
+	padded := append(append([]byte{}, value...), []byte(strings.Repeat(" ", runnable.MaxPreparedBytes+1-len(value)))...)
+	_, err = runnable.DecodePrepared(padded[:runnable.MaxPreparedBytes])
+	require.NoError(t, err, "at the bound the padded document is still read")
+	_, err = runnable.DecodePrepared(padded)
 	require.ErrorIs(t, err, runnable.ErrInvalid)
+	require.ErrorContains(t, err, "outside (0,")
 	_, err = runnable.DecodePrepared([]byte("not a document"))
 	require.ErrorIs(t, err, runnable.ErrInvalid)
 }

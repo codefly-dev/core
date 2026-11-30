@@ -185,24 +185,29 @@ func TestAnExplicitOperationIsPresentedFromItsMethod(t *testing.T) {
 }
 
 func TestARecomputedOperationCarriesNoReceipt(t *testing.T) {
-	for name, change := range map[string]func(*runnablev1.Operation){
-		"lookup scopes": func(o *runnablev1.Operation) {},
-		"lookup method": func(o *runnablev1.Operation) { o.LookupScopes = nil },
-		"submit": func(o *runnablev1.Operation) {
+	for name, tc := range map[string]struct {
+		change  func(*runnablev1.Operation)
+		refusal string
+	}{
+		// Each half of the lookup rule alone, so neither hides the other.
+		"lookup scopes": {func(o *runnablev1.Operation) { o.LookupMethod = "" }, "declares a receipt lookup"},
+		"lookup method": {func(o *runnablev1.Operation) { o.LookupScopes = nil }, "declares a receipt lookup"},
+		"submit": {func(o *runnablev1.Operation) {
 			o.LookupScopes, o.LookupMethod = nil, ""
 			o.Completion = basev1.RunnableExecution_COMPLETION_SUBMIT
-		},
-		"mutation tool": func(o *runnablev1.Operation) {
+		}, ""},
+		"mutation tool": {func(o *runnablev1.Operation) {
 			o.LookupScopes, o.LookupMethod = nil, ""
 			o.Tool = &runnablev1.ToolExposure{Name: "apply", Description: "Applies.", Effect: runnablev1.ToolExposure_EFFECT_MUTATION}
-		},
+		}, "only a read is safe to re-run"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			declared := declaredOperation()
 			declared.Recovery = basev1.RunnableExecution_RECOVERY_RECOMPUTE
-			change(declared)
+			tc.change(declared)
 			_, _, err := runnable.PackageFromMethod(ingestionFiles(t, declared), ingestLocation(), ingestOwner(), applyText)
 			require.ErrorIs(t, err, runnable.ErrInvalid)
+			require.ErrorContains(t, err, tc.refusal)
 		})
 	}
 	declared := declaredOperation()
