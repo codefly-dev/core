@@ -2,92 +2,128 @@ package base
 
 import (
 	"context"
-	"runtime"
-	"sync"
 	"testing"
 	"time"
 )
 
-// TestNativeProc_Stop_BeforeRunDoesNotLeak exercises the previously-broken
-// path: Stop is called on a freshly-constructed NativeProc that never had
-// Run invoked. The old implementation `go func() { proc.stopped <- ... }()`
-// blocked forever because nobody was reading `stopped` — visible in stack
-// traces as a goroutine stuck at "chan send" inside NativeProc.Stop.
-//
-// The fix uses sync.Once + close(); calling Stop without Run must complete
-// without leaking goroutines.
-func TestNativeProc_Stop_BeforeRunDoesNotLeak(t *testing.T) {
-	before := runtime.NumGoroutine()
+// stopper is what the native and Nix processes share for these tests.
+type stopper interface {
+	Run(ctx context.Context) error
+	Stop(ctx context.Context) error
+	IsRunning(ctx context.Context) (bool, error)
+}
 
-	proc := &NativeProc{
-		stopped: make(chan interface{}),
+func stoppedChannel(t *testing.T, proc stopper) <-chan interface{} {
+	t.Helper()
+	switch p := proc.(type) {
+	case *NativeProc:
+		return p.stopped
+	case *NixProc:
+		return p.stopped
 	}
-	// proc.exec is nil; Stop returns early on that path. We're testing the
-	// CLOSE branch, so simulate the case where exec was set then cleared:
-	// just call the close-once explicitly.
-	proc.stopOnce.Do(func() { close(proc.stopped) })
+	t.Fatalf("unexpected process type %T", proc)
+	return nil
+}
 
-	// Wait briefly for any pending goroutine to settle.
-	time.Sleep(50 * time.Millisecond)
-
-	after := runtime.NumGoroutine()
-	if after > before {
-		t.Errorf("goroutine count grew: before=%d, after=%d (leak)", before, after)
+func newStopProcs(t *testing.T) map[string]func(args ...string) stopper {
+	t.Helper()
+	ctx := context.Background()
+	return map[string]func(args ...string) stopper{
+		"native": func(args ...string) stopper {
+			env, err := NewNativeEnvironment(ctx, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := env.Init(ctx); err != nil {
+				t.Fatal(err)
+			}
+			proc, err := env.NewProcess(args[0], args[1:]...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return proc.(*NativeProc)
+		},
+		// A materialized dev shell runs the command directly, so this is the
+		// real NixProc lifecycle without needing nix on the machine.
+		"nix": func(args ...string) stopper {
+			env := &NixEnvironment{dir: t.TempDir(), materialized: map[string]string{"PATH": "/bin:/usr/bin"}}
+			proc, err := env.NewProcess(args[0], args[1:]...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return proc.(*NixProc)
+		},
 	}
 }
 
-// TestNativeProc_Stop_DoubleCloseSafe asserts the sync.Once guard works
-// — calling Stop twice must not panic on close-of-closed-channel.
-func TestNativeProc_Stop_DoubleCloseSafe(t *testing.T) {
-	proc := &NativeProc{
-		stopped: make(chan interface{}),
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			t.Fatalf("double close panicked: %v", r)
-		}
-	}()
-	proc.stopOnce.Do(func() { close(proc.stopped) })
-	proc.stopOnce.Do(func() { close(proc.stopped) })
-}
-
-// TestNativeProc_Stop_ReceivesOnStopped wraps the integration shape:
-// readers blocked on `<-proc.stopped` must unblock when Stop closes.
-// This is what NativeProc.Run's select arm relies on.
-func TestNativeProc_Stop_ReceivesOnStopped(t *testing.T) {
-	proc := &NativeProc{
-		stopped: make(chan interface{}),
-	}
-
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		select {
-		case <-proc.stopped:
-			// expected
-		case <-time.After(2 * time.Second):
-			t.Error("reader did not unblock after Stop closed the channel")
-		}
-	}()
-
-	proc.stopOnce.Do(func() { close(proc.stopped) })
-	wg.Wait()
-}
-
-// Test variants for NixProc — same close-once semantics.
-func TestNixProc_Stop_BeforeRunDoesNotLeak(t *testing.T) {
-	before := runtime.NumGoroutine()
-	proc := &NixProc{
-		stopped: make(chan interface{}),
-	}
-	proc.stopOnce.Do(func() { close(proc.stopped) })
-	time.Sleep(50 * time.Millisecond)
-	if after := runtime.NumGoroutine(); after > before {
-		t.Errorf("nix goroutine leak: before=%d after=%d", before, after)
+// Stop on a process that never ran once blocked forever sending on a channel
+// nobody read. It must return, close `stopped` for any reader, and be safe to
+// call again.
+func TestProcStopBeforeRunClosesStoppedAndIsRepeatable(t *testing.T) {
+	for name, build := range newStopProcs(t) {
+		t.Run(name, func(t *testing.T) {
+			proc := build("sleep", "30")
+			ctx := context.Background()
+			for call := 1; call <= 2; call++ {
+				done := make(chan error, 1)
+				go func() { done <- proc.Stop(ctx) }()
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Fatalf("Stop call %d before Run: %v", call, err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatalf("Stop call %d before Run did not return", call)
+				}
+			}
+			select {
+			case <-stoppedChannel(t, proc):
+			default:
+				t.Fatal("Stop before Run left `stopped` open, so a reader would wait forever")
+			}
+		})
 	}
 }
 
-// Sanity assertion that ctx isn't part of the leak fix — included to
-// prove the helpers don't depend on a context argument we forgot.
-var _ = context.Background
+// A second Stop on a live process must not panic closing `stopped` twice, and
+// the stop the process asked for is not reported as a failure by Run.
+func TestProcStopOnALiveProcessIsRepeatable(t *testing.T) {
+	for name, build := range newStopProcs(t) {
+		t.Run(name, func(t *testing.T) {
+			proc := build("sleep", "30")
+			ctx := context.Background()
+			result := make(chan error, 1)
+			go func() { result <- proc.Run(ctx) }()
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				running, err := proc.IsRunning(ctx)
+				if err == nil && running {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("process never reported running")
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if err := proc.Stop(ctx); err != nil {
+				t.Fatalf("first Stop: %v", err)
+			}
+			if err := proc.Stop(ctx); err != nil {
+				t.Fatalf("second Stop: %v", err)
+			}
+			select {
+			case err := <-result:
+				if err != nil {
+					t.Fatalf("Run after a requested stop: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("Run did not return after Stop")
+			}
+			select {
+			case <-stoppedChannel(t, proc):
+			default:
+				t.Fatal("Stop left `stopped` open")
+			}
+		})
+	}
+}

@@ -16,15 +16,44 @@ import (
 // =====================================================================
 
 func TestTimeWindowCaveat_AllowsInsideWindow(t *testing.T) {
-	producer, precheck, _ := policy.LookupCaveat("time_window")
-	require.NotNil(t, producer)
-	require.NotNil(t, precheck)
+	// The window is the current UTC hour, so the check runs against the real
+	// clock and still has one answer. An hour that turns between reading the
+	// clock and checking it is read again.
+	for attempt := 0; ; attempt++ {
+		hour := time.Now().UTC().Hour()
+		producer, precheck, err := lookupAndBuild("time_window", policy.CaveatSpec{
+			"start_hour": hour,
+			"end_hour":   hour + 1,
+		})
+		require.NoError(t, err)
+		require.NotNil(t, precheck)
+		inside := precheck(context.Background(), policy.EvaluationInput{})
 
-	// 9-17 UTC, all days. Always within for ~30% of any
-	// arbitrary clock; this test depends on the host clock,
-	// which is fragile. Better: test the helper directly via
-	// the verifier with a snapshot-and-check pattern below.
-	_ = precheck
+		// The same hour is outside the window that starts when it ends.
+		next := (hour + 1) % 24
+		_, outsideCheck, err := lookupAndBuild("time_window", policy.CaveatSpec{
+			"start_hour": next,
+			"end_hour":   next + 1,
+		})
+		require.NoError(t, err)
+		outside := outsideCheck(context.Background(), policy.EvaluationInput{})
+
+		if time.Now().UTC().Hour() != hour && attempt == 0 {
+			continue
+		}
+		require.NoError(t, inside, "the current hour is inside its own window")
+		require.ErrorContains(t, outside, "outside")
+
+		// The plugin re-checks the snapshot the producer puts in the token.
+		snapshot, err := producer(policy.EvaluationInput{})
+		require.NoError(t, err)
+		_, verifierFactory, ok := policy.LookupCaveat("time_window")
+		require.True(t, ok)
+		verify, err := verifierFactory(nil)
+		require.NoError(t, err)
+		require.NoError(t, verify(snapshot))
+		return
+	}
 }
 
 func TestTimeWindowCaveat_FullDay_AlwaysAllows(t *testing.T) {

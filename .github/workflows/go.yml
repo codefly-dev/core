@@ -143,7 +143,12 @@ jobs:
           cache: false
 
       - name: Go module cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Restored everywhere, saved only from main (the last step of this
+        # job). A pull request saved its own copy under its own ref, which no
+        # other run can read, and those copies pushed main's caches out of the
+        # repository's 10 GB allowance.
+        id: go-mod-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         continue-on-error: true
         with:
           path: ~/go/pkg/mod
@@ -154,7 +159,8 @@ jobs:
       - name: Go build cache
         # Per shard: each compiles a different set of packages under -race and
         # -cover. Test RESULTS are never reused from it (-count=1 below).
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: go-build-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         continue-on-error: true
         with:
           path: ~/.cache/go-build
@@ -265,6 +271,22 @@ jobs:
             test.json
           retention-days: 3
 
+      - name: Save the Go module cache (main only)
+        if: github.event_name == 'push' && steps.go-mod-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}
+
+      - name: Save the Go build cache (main only)
+        if: github.event_name == 'push' && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
+
   coverage:
     name: Coverage
     needs: test
@@ -333,7 +355,12 @@ jobs:
           cache: false
 
       - name: Go module cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Restored everywhere, saved only from main (the last step of this
+        # job). A pull request saved its own copy under its own ref, which no
+        # other run can read, and those copies pushed main's caches out of the
+        # repository's 10 GB allowance.
+        id: go-mod-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         continue-on-error: true
         with:
           path: ~/go/pkg/mod
@@ -351,6 +378,14 @@ jobs:
         # so creep fails HERE, at the PR that introduces it. See docs/cgo.md.
         run: ./scripts/check_cgo_free.sh
 
+      - name: Save the Go module cache (main only)
+        if: github.event_name == 'push' && steps.go-mod-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}
+
   darwin:
     name: Darwin surface
     runs-on: ubuntu-latest
@@ -367,7 +402,12 @@ jobs:
           cache: false
 
       - name: Go module cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Restored everywhere, saved only from main (the last step of this
+        # job). A pull request saved its own copy under its own ref, which no
+        # other run can read, and those copies pushed main's caches out of the
+        # repository's 10 GB allowance.
+        id: go-mod-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         continue-on-error: true
         with:
           path: ~/go/pkg/mod
@@ -401,6 +441,14 @@ jobs:
           echo "Type-checking the darwin surface: ${#pkgs[@]} packages"
           CGO_ENABLED=0 GOOS=darwin go vet -tags codefly_nosemantic "${pkgs[@]}"
 
+      - name: Save the Go module cache (main only)
+        if: github.event_name == 'push' && steps.go-mod-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}
+
   govulncheck:
     name: govulncheck
     runs-on: ubuntu-latest
@@ -417,7 +465,12 @@ jobs:
           cache: false
 
       - name: Go module cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Restored everywhere, saved only from main (the last step of this
+        # job). A pull request saved its own copy under its own ref, which no
+        # other run can read, and those copies pushed main's caches out of the
+        # repository's 10 GB allowance.
+        id: go-mod-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         continue-on-error: true
         with:
           path: ~/go/pkg/mod
@@ -438,6 +491,14 @@ jobs:
         # github.com/codefly-dev/cli is a PRIVATE module, and core's CI
         # checks out core alone with no credentials for sibling repos.
         run: ./scripts/govulncheck.sh
+
+      - name: Save the Go module cache (main only)
+        if: github.event_name == 'push' && steps.go-mod-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}
 
   contracts:
     name: Contract guards

@@ -447,6 +447,45 @@ func TestDockerProcWaitReturnsExitError(t *testing.T) {
 	require.NoError(t, longRun.Stop(ctx))
 }
 
+// A process that ignores SIGTERM must be gone when Stop returns. Stop once
+// returned straight after the SIGTERM and left the SIGKILL to a goroutine
+// three seconds later, so a caller that exited first left the process running
+// in a container that stays up.
+func TestDockerProcStopOutlastsAProcessThatIgnoresTerm(t *testing.T) {
+	requireDocker(t)
+	ctx := context.Background()
+
+	name := fmt.Sprintf("test-stop-term-%d", time.Now().UnixMilli())
+	env, err := dockerrun.NewDockerEnvironment(ctx, resources.NewDockerImage("alpine:3.19.1"), shared.Must(shared.SolvePath("testdata")), name)
+	require.NoError(t, err)
+	defer func() {
+		_ = env.Shutdown(ctx)
+	}()
+	env.WithPause()
+	require.NoError(t, env.Init(ctx))
+
+	proc, err := env.NewProcess("sh", "-c", `trap "" TERM; while true; do sleep 1; done`)
+	require.NoError(t, err)
+	require.NoError(t, proc.Start(ctx))
+	running, err := proc.IsRunning(ctx)
+	require.NoError(t, err)
+	require.True(t, running)
+
+	// The caller's context ends with the call, as a teardown context does.
+	stopCtx, cancel := context.WithCancel(ctx)
+	start := time.Now()
+	require.NoError(t, proc.Stop(stopCtx))
+	cancel()
+	require.Less(t, time.Since(start), 20*time.Second, "Stop is bounded")
+
+	type pidFinder interface {
+		FindPid(ctx context.Context) (int, error)
+	}
+	pid, err := proc.(pidFinder).FindPid(ctx)
+	require.NoError(t, err)
+	require.Negative(t, pid, "the process is gone when Stop returns, with nothing left to a background kill")
+}
+
 // TestDockerProcRunCancellation runs a never-ending in-container command
 // and cancels the caller's ctx: Run must return promptly (the hijacked
 // exec connection is detached from ctx, so it has to be closed explicitly

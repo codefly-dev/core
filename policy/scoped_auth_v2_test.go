@@ -1,6 +1,7 @@
 package policy_test
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	cryptorand "crypto/rand"
 	"encoding/base64"
@@ -89,13 +90,19 @@ func TestVerifyEd25519_TamperedEnvelope_Rejected(t *testing.T) {
 		Action:    "x", TTL: time.Minute,
 	}, priv)
 
-	// Flip a byte in the envelope.
-	tampered := flipChar(encoded[5]) + encoded[1:]
-	tampered = encoded[:5] + tampered[:len(tampered)-len(encoded[5:])]
-	require.NotEqual(t, encoded, tampered)
+	// Change one signed claim and keep the original signature: the token
+	// stays well formed, so only the signature check can refuse it.
+	dot := strings.IndexByte(encoded, '.')
+	require.Greater(t, dot, 0)
+	envelope, err := base64.RawURLEncoding.DecodeString(encoded[:dot])
+	require.NoError(t, err)
+	forged := bytes.Replace(envelope, []byte(`"u"`), []byte(`"v"`), 1)
+	require.NotEqual(t, envelope, forged, "the envelope carries the principal the test rewrites")
+	tampered := base64.RawURLEncoding.EncodeToString(forged) + encoded[dot:]
 
-	_, err := policy.VerifyEd25519(tampered, policy.VerifyExpectations{}, pub)
-	require.Error(t, err)
+	_, err = policy.VerifyEd25519(tampered, policy.VerifyExpectations{}, pub)
+	require.ErrorIs(t, err, policy.ErrScopedAuthInvalid)
+	require.Contains(t, err.Error(), "signature verification failed")
 }
 
 func TestVerifyEd25519_TamperedSignature_Rejected(t *testing.T) {

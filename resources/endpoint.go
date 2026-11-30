@@ -613,7 +613,18 @@ func endpointHash(_ context.Context, endpoint *basev1.Endpoint) (string, error) 
 	buf.WriteString(endpoint.Location)
 	buf.WriteString(endpoint.Exposure)
 	buf.WriteString(endpoint.Api)
-	buf.WriteString(endpoint.ApiDetails.String())
+	// Deterministic bytes, not String(): protobuf-go varies its text output
+	// between binaries on purpose, so one endpoint hashed differently in two
+	// builds. The hash is compared only inside one process today; nothing may
+	// persist it, because deterministic marshalling is stable for one build of
+	// the schema and is not a canonical form across versions.
+	if endpoint.ApiDetails != nil {
+		details, err := proto.MarshalOptions{Deterministic: true}.Marshal(endpoint.ApiDetails)
+		if err != nil {
+			return "", err
+		}
+		buf.Write(details)
+	}
 	if endpoint.Health != nil {
 		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(endpoint.Health)
 		if err != nil {

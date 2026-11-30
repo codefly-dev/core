@@ -1,15 +1,10 @@
 package ciguard
 
 import (
-	"encoding/json"
 	"go/ast"
-	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
-	"io"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -27,47 +22,36 @@ func TestEveryHelperInThisPackageIsReachable(t *testing.T) {
 	require.NoError(t, err)
 	fset := token.NewFileSet()
 	var files []*ast.File
-	imports := map[string]bool{}
 	for _, source := range sources {
 		file, err := parser.ParseFile(fset, source, nil, parser.SkipObjectResolution)
 		require.NoError(t, err)
 		files = append(files, file)
-		for _, spec := range file.Imports {
-			imports[strings.Trim(spec.Path.Value, `"`)] = true
-		}
 	}
-	// Ask Go for the actual module-selected export data; importer.Default alone
-	// cannot resolve modules. This compiles dependencies, never runs another test.
-	args := []string{"list", "-deps", "-export", "-json"}
-	for path := range imports {
-		args = append(args, path)
-	}
-	command := exec.Command("go", args...)
-	command.Dir = repoRoot(t)
-	output, err := command.Output()
-	require.NoError(t, err)
-	exports := map[string]string{}
-	decoder := json.NewDecoder(strings.NewReader(string(output)))
-	for {
-		var pkg struct{ ImportPath, Export string }
-		err := decoder.Decode(&pkg)
-		if err == io.EOF {
-			break
-		}
-		require.NoError(t, err)
-		exports[pkg.ImportPath] = pkg.Export
-	}
-	imp := importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) { return os.Open(exports[path]) })
-	unreached := unreachableDeclarations(t, fset, files, imp)
+	unreached := unreachableDeclarations(t, fset, files)
 	require.Empty(t, unreached, "unreachable ciguard declarations: %s; make them load-bearing or remove them and their promises", strings.Join(unreached, ", "))
 }
 
-func unreachableDeclarations(t *testing.T, fset *token.FileSet, files []*ast.File, imp types.Importer) []string {
+// opaqueImporter answers every import with an empty package. Reachability is
+// about this package's own objects, which go/types resolves without knowing
+// what an imported name is: it still checks the arguments and function
+// literals handed to a call it cannot type. Compiling export data for every
+// import took ten seconds and proved nothing more.
+type opaqueImporter struct{}
+
+func (opaqueImporter) Import(path string) (*types.Package, error) {
+	return types.NewPackage(path, filepath.Base(path)), nil
+}
+
+// unreachableDeclarations names the package-level functions and values no
+// test entry point reaches. The errors go/types reports are the imported names
+// opaqueImporter cannot resolve, and are expected: the package itself
+// compiles, or this test would not be running.
+func unreachableDeclarations(t *testing.T, fset *token.FileSet, files []*ast.File) []string {
 	t.Helper()
 	info := &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}}
-	conf := types.Config{Importer: imp}
-	pkg, err := conf.Check("ciguard", fset, files, info)
-	require.NoError(t, err)
+	conf := types.Config{Importer: opaqueImporter{}, Error: func(error) {}}
+	pkg, _ := conf.Check("ciguard", fset, files, info)
+	require.NotNil(t, pkg)
 	nodes := map[types.Object]ast.Node{}
 	report := map[types.Object]bool{}
 	roots := map[types.Object]bool{}
@@ -170,5 +154,5 @@ func live(){}
 func TestRoot(){shadowed:=1;_ = shadowed; s:=struct{fieldOnly int}{fieldOnly:2};_ = s.fieldOnly;liveValue()}
 `, parser.SkipObjectResolution)
 	require.NoError(t, err)
-	require.Equal(t, []string{"deadA", "deadB", "deadLeaf", "deadValue", "fieldOnly", "shadowed"}, unreachableDeclarations(t, fset, []*ast.File{file}, nil))
+	require.Equal(t, []string{"deadA", "deadB", "deadLeaf", "deadValue", "fieldOnly", "shadowed"}, unreachableDeclarations(t, fset, []*ast.File{file}))
 }

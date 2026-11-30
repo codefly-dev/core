@@ -674,6 +674,10 @@ func TestRecoveryLeavesASessionWhoseHolderCannotBeInspected(t *testing.T) {
 	backend.create(t, "database", handle.InvocationID())
 	require.NoError(t, handle.Commit(ref, sessionledger.Witness{Digest: "abcdef"}))
 
+	// The default probe would call this holder dead, so only the injected
+	// answer keeps recovery away from the session.
+	killHolder(t, store, handle.InvocationID())
+
 	// A probe that cannot tell — the shape of an EPERM inspecting another
 	// user's process — must not licence recovery to touch the session.
 	unknown := func(sessionledger.Witness) bool { return true }

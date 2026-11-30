@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/codefly-dev/core/resources"
 )
 
 // ─── parseNixDevEnv ───────────────────────────────────────
@@ -167,50 +169,41 @@ func TestNixProc_MaterializedModeResolvesBinaryFromDevShellPATH(t *testing.T) {
 
 // ─── NixProc env composition (start path, unit-testable portion) ───
 
-// TestNixProc_EnvComposition_MaterializedFirstThenCodeflyOverrides
-// locks the precedence rule in NixProc.start:
+// TestNixProc_EnvComposition_MaterializedFirstThenCodeflyOverrides locks the
+// precedence NixProc.start gives a key set in more than one layer:
 //
-//	[ materialized… ] [ env.envs… ] [ proc.envs… ]
+//	materialized dev shell < environment variables < process variables
 //
-// with later entries winning on duplicate keys (exec.Cmd.Env semantics —
-// last wins). This is the contract that lets codefly-supplied network
-// mappings and configs override Nix's defaults like GOPATH / PATH.
-//
-// We don't actually exec here — just assemble the env the way start
-// does, and assert the ordering. Keeps the test hermetic.
+// This is what lets codefly-supplied network mappings and configurations
+// override what the dev shell exports. The process is really started, so a
+// changed order in start fails here.
 func TestNixProc_EnvComposition_MaterializedFirstThenCodeflyOverrides(t *testing.T) {
-	// Duplicate-key setup: PATH is in materialized and in proc.envs.
-	// proc.envs is last in the slice so it should win for exec.Cmd.
-	materialized := map[string]string{
-		"PATH":  "/nix/store/x/bin",
-		"SHELL": "/bin/sh",
+	ctx := context.Background()
+	env := &NixEnvironment{dir: t.TempDir(), materialized: map[string]string{
+		"PATH":                "/bin:/usr/bin",
+		"CODEFLY_TEST_ONLY_M": "materialized",
+		"CODEFLY_TEST_M_E":    "materialized",
+		"CODEFLY_TEST_M_E_P":  "materialized",
+		"CODEFLY_TEST_M_P":    "materialized",
+	}}
+	env.WithEnvironmentVariables(ctx,
+		resources.Env("CODEFLY_TEST_M_E", "environment"),
+		resources.Env("CODEFLY_TEST_M_E_P", "environment"))
+	proc, err := env.NewProcess("sh", "-c",
+		`echo "$CODEFLY_TEST_ONLY_M $CODEFLY_TEST_M_E $CODEFLY_TEST_M_E_P $CODEFLY_TEST_M_P"`)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	// Simulate the exact concatenation done by NixProc.start. Keep this
-	// block in sync with nix_runner.go `cmd.Env = …` — if it drifts, the
-	// ordering assertions here catch it.
-	var env []string
-	for k, v := range materialized {
-		env = append(env, k+"="+v)
+	proc.WithEnvironmentVariables(ctx,
+		resources.Env("CODEFLY_TEST_M_E_P", "process"),
+		resources.Env("CODEFLY_TEST_M_P", "process"))
+	var output strings.Builder
+	proc.WithOutput(&output)
+	if err := proc.Run(ctx); err != nil {
+		t.Fatal(err)
 	}
-	env = append(env, "PATH=/codefly/bin") // proc.envs override
-
-	// Find the index of each PATH entry. The later one (from proc.envs)
-	// must be at a higher index than the materialized one.
-	first, last := -1, -1
-	for i, e := range env {
-		if strings.HasPrefix(e, "PATH=") {
-			if first < 0 {
-				first = i
-			}
-			last = i
-		}
-	}
-	if first < 0 || last < 0 || first == last {
-		t.Fatalf("expected two PATH entries, got env=%v", env)
-	}
-	if env[last] != "PATH=/codefly/bin" {
-		t.Errorf("codefly override should win (appear last): got %q at last index", env[last])
+	if got, want := strings.TrimSpace(output.String()), "materialized environment process process"; got != want {
+		t.Fatalf("the process saw %q, want %q", got, want)
 	}
 }
 

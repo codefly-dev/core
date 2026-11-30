@@ -98,10 +98,13 @@ func TestAgentParse(t *testing.T) {
 	for _, tc := range tcs {
 		t.Run(tc.name, func(t *testing.T) {
 			agent, err := resources.ParseAgent(ctx, resources.ServiceAgent, tc.in)
-			if agent == nil {
+			if tc.out == nil {
 				require.Error(t, err)
+				require.Nil(t, agent)
 				return
 			}
+			require.NoError(t, err)
+			require.NotNil(t, agent)
 			require.Equal(t, tc.out.Kind, agent.Kind)
 			require.Equal(t, tc.out.Publisher, agent.Publisher)
 			require.Equal(t, tc.out.Name, agent.Name)

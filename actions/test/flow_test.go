@@ -22,6 +22,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// FileExists and DirectoryExists answer (false, nil) for a missing path, so the
+// answer is what has to be checked, not the error.
+func requireFile(t *testing.T, file string) {
+	t.Helper()
+	exists, err := shared.FileExists(context.Background(), file)
+	require.NoError(t, err)
+	require.True(t, exists, "the scaffold did not create the file %s", file)
+}
+
+func requireDirectory(t *testing.T, dir string) {
+	t.Helper()
+	exists, err := shared.DirectoryExists(context.Background(), dir)
+	require.NoError(t, err)
+	require.True(t, exists, "the scaffold did not create the directory %s", dir)
+}
+
 func TestWorkspaceFlatLayout(t *testing.T) {
 	wool.SetGlobalLogLevel(wool.DEBUG)
 
@@ -59,11 +75,16 @@ func TestWorkspaceFlatLayout(t *testing.T) {
 	require.Error(t, err)
 
 	// Check that we have these files at root
-	files := []string{resources.WorkspaceConfigurationName, resources.ModuleConfigurationName, "README.md"}
+	// A flat workspace keeps its one module in the workspace file: there is
+	// no module manifest beside it (see Workspace.WithRootModule).
+	files := []string{resources.WorkspaceConfigurationName, "README.md"}
 	for _, file := range files {
-		_, err = shared.FileExists(ctx, path.Join(ws.Dir(), file))
-		require.NoError(t, err)
+		requireFile(t, path.Join(ws.Dir(), file))
 	}
+
+	hasModuleManifest, err := shared.FileExists(ctx, path.Join(ws.Dir(), resources.ModuleConfigurationName))
+	require.NoError(t, err)
+	require.False(t, hasModuleManifest, "a flat workspace has no module manifest of its own")
 
 	// Read the workspace configuration
 	// Ensure we don't save "modules"
@@ -72,22 +93,21 @@ func TestWorkspaceFlatLayout(t *testing.T) {
 	require.NotContains(t, string(content), "modules:")
 
 	// Check that we have these folders at root
-	folders := []string{"services", "configurations", "configurations/local"}
+	// The scaffold makes what its templates hold. An environment directory
+	// such as configurations/local is made when a configuration is written,
+	// at this level; only a service is scaffolded with one.
+	folders := []string{"services", "configurations"}
 	for _, folder := range folders {
-		_, err = shared.DirectoryExists(ctx, path.Join(ws.Dir(), folder))
-		require.NoError(t, err)
-
+		requireDirectory(t, path.Join(ws.Dir(), folder))
 	}
 	files = []string{"services/README.md"}
 	for _, file := range files {
-		_, err = shared.FileExists(ctx, path.Join(ws.Dir(), file))
-		require.NoError(t, err)
+		requireFile(t, path.Join(ws.Dir(), file))
 	}
 
 	files = []string{"configurations/README.md"}
 	for _, file := range files {
-		_, err = shared.FileExists(ctx, path.Join(ws.Dir(), file))
-		require.NoError(t, err)
+		requireFile(t, path.Join(ws.Dir(), file))
 	}
 
 	// Create a new Module should get an error
@@ -115,15 +135,13 @@ func TestWorkspaceFlatLayout(t *testing.T) {
 	// Check files
 	files = []string{resources.ServiceConfigurationName, "README.md"}
 	for _, file := range files {
-		_, err = shared.FileExists(ctx, path.Join(ws.Dir(), "services", "service-test", file))
-		require.NoError(t, err)
+		requireFile(t, path.Join(ws.Dir(), "services", "service-test", file))
 	}
 
 	// Check that we have these folders in service
 	folders = []string{"configurations", "configurations/local"}
 	for _, folder := range folders {
-		_, err = shared.DirectoryExists(ctx, path.Join(ws.Dir(), "services", "service-test", folder))
-		require.NoError(t, err)
+		requireDirectory(t, path.Join(ws.Dir(), "services", "service-test", folder))
 	}
 
 	svc, err := actions.As[resources.Service](out)
@@ -170,27 +188,22 @@ func TestModuleLayout(t *testing.T) {
 	// Check that we have these files at root
 	files := []string{resources.WorkspaceConfigurationName, "README.md"}
 	for _, file := range files {
-		_, err = shared.FileExists(ctx, path.Join(ws.Dir(), file))
-		require.NoError(t, err)
+		requireFile(t, path.Join(ws.Dir(), file))
 	}
 
 	// Check that we have these folders at root
-	folders := []string{"modules", "configurations", "configurations/local"}
+	folders := []string{"modules", "configurations"}
 	for _, folder := range folders {
-		_, err = shared.DirectoryExists(ctx, path.Join(ws.Dir(), folder))
-		require.NoError(t, err)
-
+		requireDirectory(t, path.Join(ws.Dir(), folder))
 	}
 	files = []string{"modules/README.md"}
 	for _, file := range files {
-		_, err = shared.FileExists(ctx, path.Join(ws.Dir(), file))
-		require.NoError(t, err)
+		requireFile(t, path.Join(ws.Dir(), file))
 	}
 
 	files = []string{"configurations/README.md"}
 	for _, file := range files {
-		_, err = shared.FileExists(ctx, path.Join(ws.Dir(), file))
-		require.NoError(t, err)
+		requireFile(t, path.Join(ws.Dir(), file))
 	}
 
 	// Create a new Module should get an error
@@ -208,10 +221,9 @@ func TestModuleLayout(t *testing.T) {
 	require.Equal(t, path.Join(ws.Dir(), "modules", "module-test"), mod.Dir())
 
 	// Check that we have these folders in module
-	folders = []string{"configurations", "configurations/local", "services"}
+	folders = []string{"services"}
 	for _, folder := range folders {
-		_, err = shared.DirectoryExists(ctx, path.Join(ws.Dir(), "modules", "module-test", folder))
-		require.NoError(t, err)
+		requireDirectory(t, path.Join(ws.Dir(), "modules", "module-test", folder))
 	}
 
 	// Get the root module
@@ -231,15 +243,13 @@ func TestModuleLayout(t *testing.T) {
 	// Check files
 	files = []string{resources.ServiceConfigurationName, "README.md"}
 	for _, file := range files {
-		_, err = shared.FileExists(ctx, path.Join(ws.Dir(), "modules", "module-test", "services", "service-test", file))
-		require.NoError(t, err)
+		requireFile(t, path.Join(ws.Dir(), "modules", "module-test", "services", "service-test", file))
 	}
 
 	// Check that we have these folders in service
 	folders = []string{"configurations", "configurations/local"}
 	for _, folder := range folders {
-		_, err = shared.DirectoryExists(ctx, path.Join(ws.Dir(), "modules", "module-test", "services", "service-test", folder))
-		require.NoError(t, err)
+		requireDirectory(t, path.Join(ws.Dir(), "modules", "module-test", "services", "service-test", folder))
 	}
 
 	svc, err := actions.As[resources.Service](out)

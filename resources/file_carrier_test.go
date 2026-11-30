@@ -115,11 +115,11 @@ func TestResolveFileCarriersFailsClosed(t *testing.T) {
 
 	// A secret file others can read is refused; a public one is not.
 	shared := filepath.Join(dir, "shared")
-	require.NoError(t, os.WriteFile(shared, []byte("secret"), 0o600))
+	require.NoError(t, os.WriteFile(shared, []byte("canary-7f3a-contents"), 0o600))
 	require.NoError(t, os.Chmod(shared, 0o644))
 	_, err = resources.ResolveFileCarriers([]string{resources.FileCarrierKey(secret) + "=" + shared})
 	require.ErrorIs(t, err, resources.ErrFileCarrier)
-	require.NotContains(t, err.Error(), "secret\n")
+	require.NotContains(t, err.Error(), "canary-7f3a-contents", "a refusal never repeats what the file holds")
 	_, err = resources.ResolveFileCarriers([]string{resources.FileCarrierKey(public) + "=" + shared})
 	require.NoError(t, err)
 	// Group access is what a pod's fsGroup needs; it is admitted.
