@@ -189,12 +189,13 @@ func TestMajorOf(t *testing.T) {
 
 func TestSplitOnSpecifier(t *testing.T) {
 	cases := map[string]string{
-		"django==4.2.0":     "django",
-		"requests>=2.28":    "requests",
-		"uvicorn[standard]": "uvicorn",
-		"flask~=3.0":        "flask",
-		"  spaces==1.0  ":   "spaces",
-		"plain-name":        "plain-name",
+		"django==4.2.0":           "django",
+		"requests>=2.28":          "requests",
+		"uvicorn[standard]":       "uvicorn",
+		"uvicorn[standard]>=0.29": "uvicorn",
+		"flask~=3.0":              "flask",
+		"  spaces==1.0  ":         "spaces",
+		"plain-name":              "plain-name",
 	}
 	for in, want := range cases {
 		if got := splitOnSpecifier(in); got != want {
@@ -210,6 +211,7 @@ func TestRewriteRequirements(t *testing.T) {
 django==4.2.0
 requests>=2.28
 uvicorn[standard]
+httpx[http2, cli]>=0.27 ; python_version >= "3.9"  # client
 unchanged==1.0
 -r dev-requirements.txt
 `
@@ -220,6 +222,7 @@ unchanged==1.0
 		{Package: "django", To: "5.0.1"},
 		{Package: "requests", To: "2.31.0"},
 		{Package: "Uvicorn", To: "0.30.0"}, // case-insensitive match
+		{Package: "httpx", To: "0.28.1"},
 	}
 	if err := rewriteRequirements(dir, changes); err != nil {
 		t.Fatal(err)
@@ -228,12 +231,37 @@ unchanged==1.0
 	want := `# top comment
 django==5.0.1
 requests==2.31.0
-uvicorn==0.30.0
+uvicorn[standard]==0.30.0
+httpx[http2,cli]==0.28.1 ; python_version >= "3.9"  # client
 unchanged==1.0
 -r dev-requirements.txt
 `
 	if string(got) != want {
 		t.Fatalf("rewrite mismatch:\nGOT:\n%s\nWANT:\n%s", got, want)
+	}
+}
+
+// A new pin beside the old version's hashes is a file pip refuses, and a pin
+// with the hashes removed is one nothing verifies. Neither is written.
+func TestRewriteRequirementsRefusesAHashPinnedLine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "requirements.txt")
+	for name, src := range map[string]string{
+		"same line":         "django==4.2.0 --hash=sha256:abc\n",
+		"continuation line": "django==4.2.0 \\\n    --hash=sha256:abc\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			err := rewriteRequirements(dir, []*builderv1.UpgradeChange{{Package: "django", To: "5.0.1"}})
+			if err == nil || !strings.Contains(err.Error(), "pins django by hash") {
+				t.Fatalf("expected a hash refusal, got %v", err)
+			}
+			if got, _ := os.ReadFile(path); string(got) != src {
+				t.Fatalf("the refused file was rewritten:\n%s", got)
+			}
+		})
 	}
 }
 

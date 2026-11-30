@@ -114,22 +114,77 @@ func rewriteRequirements(dir string, changes []*builderv1.UpgradeChange) error {
 		if trim == "" || strings.HasPrefix(trim, "#") {
 			continue
 		}
-		// Find the package name by splitting on the first ==, >=, ~=, etc.
-		name := splitOnSpecifier(trim)
-		if to, ok := pinFor[strings.ToLower(name)]; ok {
-			lines[i] = name + "==" + to
+		requirement := parseRequirement(trim)
+		to, ok := pinFor[strings.ToLower(requirement.name)]
+		if !ok {
+			continue
 		}
+		// A hash pins the bytes of the old version. Dropping it would leave a
+		// file pip refuses, and keeping it would pin the wrong artifact.
+		if requirement.hashed {
+			return fmt.Errorf("requirements.txt pins %s by hash; regenerate its hashes for %s with the tool that wrote them", requirement.name, to)
+		}
+		lines[i] = requirement.pinned(to)
 	}
 	return os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644)
+}
+
+// requirement is one requirements.txt line, split into what a new pin
+// replaces (the version specifier) and what it must keep: the extras, which
+// select optional dependencies, the environment marker, and a trailing comment.
+type requirement struct {
+	name    string
+	extras  string // "[standard]", brackets included
+	marker  string // "; python_version < '3.9'", separator included
+	comment string // "# why", marker included
+	hashed  bool
+}
+
+func parseRequirement(line string) requirement {
+	var r requirement
+	// A comment starts at a '#' that follows whitespace.
+	if at := strings.Index(line, " #"); at >= 0 {
+		r.comment = strings.TrimSpace(line[at:])
+		line = strings.TrimSpace(line[:at])
+	}
+	// pip-compile writes each hash on a continuation line after the pin.
+	r.hashed = strings.Contains(line, "--hash") || strings.HasSuffix(line, "\\")
+	line = strings.TrimSpace(strings.TrimSuffix(line, "\\"))
+	if at := strings.Index(line, ";"); at >= 0 {
+		r.marker = "; " + strings.TrimSpace(line[at+1:])
+		line = strings.TrimSpace(line[:at])
+	}
+	r.name = splitOnSpecifier(line)
+	rest := strings.TrimSpace(strings.TrimPrefix(line, r.name))
+	if strings.HasPrefix(rest, "[") {
+		if end := strings.Index(rest, "]"); end >= 0 {
+			r.extras = strings.ReplaceAll(rest[:end+1], " ", "")
+		}
+	}
+	return r
+}
+
+func (r requirement) pinned(version string) string {
+	line := r.name + r.extras + "==" + version
+	if r.marker != "" {
+		line += " " + r.marker
+	}
+	if r.comment != "" {
+		line += "  " + r.comment
+	}
+	return line
 }
 
 // splitOnSpecifier extracts the bare package name from a requirements line.
 // "django==4.2.0" -> "django"; "requests>=2.28" -> "requests"; "uvicorn[standard]" -> "uvicorn".
 func splitOnSpecifier(line string) string {
-	for _, sep := range []string{"==", ">=", "<=", "~=", "!=", ">", "<", "["} {
-		if before, _, ok := strings.Cut(line, sep); ok {
-			return strings.TrimSpace(before)
+	// The name ends at the first specifier or extras bracket, whichever comes
+	// first: "uvicorn[standard]>=0.29" is uvicorn, not "uvicorn[standard]".
+	end := len(line)
+	for _, sep := range []string{"==", ">=", "<=", "~=", "!=", ">", "<", "[", "@"} {
+		if at := strings.Index(line, sep); at >= 0 && at < end {
+			end = at
 		}
 	}
-	return strings.TrimSpace(line)
+	return strings.TrimSpace(line[:end])
 }
