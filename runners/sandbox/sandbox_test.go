@@ -3,11 +3,14 @@ package sandbox_test
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -109,10 +112,10 @@ func TestSandbox_DeniesWriteOutsideAllowed(t *testing.T) {
 		"forbidden file was created at %s — sandbox didn't deny", target)
 }
 
-// TestSandbox_DeniesNetwork: a denied-network sandbox running curl
-// against a reachable host must fail. We use a short-timeout curl to
-// keep the test fast; the failure mode varies (DNS, connect refused,
-// timeout) but should NEVER be a 200.
+// TestSandbox_DeniesNetwork: a denied-network sandbox must stop curl from
+// reaching a server that the same curl reaches without the sandbox. The
+// server is local, so the test needs no internet and a machine that is
+// offline cannot pass it by accident.
 func TestSandbox_DeniesNetwork(t *testing.T) {
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Fatal("curl not on PATH; required for sandbox network test")
@@ -125,16 +128,38 @@ func TestSandbox_DeniesNetwork(t *testing.T) {
 		t.Fatal("enforcing sandbox backend required (got native); install bwrap on Linux or run on macOS")
 	}
 
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte("reachable"))
+	}))
+	t.Cleanup(server.Close)
+	curl := []string{"-sS", "--noproxy", "*", "--max-time", "3", server.URL}
+
+	// Control: without the sandbox this exact request succeeds.
+	out, err := commandWithTimeout(t, "curl", curl...).CombinedOutput()
+	require.NoError(t, err, "the unsandboxed request must reach the local server; output:\n%s", out)
+	require.Equal(t, "reachable", string(out))
+	require.EqualValues(t, 1, requests.Load())
+
 	// Allow reading host certs / system libs (already covered by the
 	// default profile) but deny network. Note: we don't grant any
 	// readPaths/writePaths — curl just needs to start.
 	sb = sb.WithNetwork(sandbox.NetworkDeny)
 
-	cmd := commandWithTimeout(t, "curl", "-sS", "--max-time", "3", "https://example.com")
-	require.NoError(t, sb.Wrap(cmd))
+	// Control: curl starts inside the sandbox, so a failure below is the
+	// network and not a binary the profile cannot run.
+	version := commandWithTimeout(t, "curl", "--version")
+	require.NoError(t, sb.Wrap(version))
+	out, err = version.CombinedOutput()
+	require.NoError(t, err, "curl must start inside the sandbox; output:\n%s", out)
 
-	out, err := cmd.CombinedOutput()
-	require.Error(t, err, "network was supposed to be denied; got 200 with body:\n%s", out)
+	cmd := commandWithTimeout(t, "curl", curl...)
+	require.NoError(t, sb.Wrap(cmd))
+	out, err = cmd.CombinedOutput()
+	require.Error(t, err, "network was supposed to be denied; got a response:\n%s", out)
+	require.NotContains(t, string(out), "reachable")
+	require.EqualValues(t, 1, requests.Load(), "the sandboxed request reached the server")
 	// Don't assert on exact stderr — bwrap and Seatbelt phrase denial
 	// differently (and so does curl's wrap of the error).
 }
