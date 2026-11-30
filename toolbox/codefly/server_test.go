@@ -2,6 +2,7 @@ package codefly
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	toolboxv1 "github.com/codefly-dev/core/generated/go/codefly/services/toolbox/v1"
@@ -29,9 +30,13 @@ func TestIdentityAndTools(t *testing.T) {
 
 func TestListOutsideWorkspaceErrors(t *testing.T) {
 	// A dir with no codefly workspace at or above it should error cleanly, not panic.
-	s := New(t.TempDir(), "test")
+	// The fallback search starts at the working directory, so that is moved
+	// out of any workspace this checkout may sit in.
+	dir := t.TempDir()
+	t.Chdir(dir)
+	s := New(dir, "test")
 	resp := s.list(context.Background(), &toolboxv1.CallToolRequest{})
-	if resp.Error == "" {
-		t.Skip("environment happens to be inside a workspace; skipping negative check")
+	if !strings.Contains(resp.Error, "workspace:") {
+		t.Fatalf("listing outside a workspace must report the missing workspace, got error %q", resp.Error)
 	}
 }
