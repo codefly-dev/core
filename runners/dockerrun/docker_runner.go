@@ -1703,31 +1703,74 @@ func (proc *DockerProc) Stop(ctx context.Context) error {
 	w.Debug("killing process", wool.Field("pid", pid), wool.Field("cmd", base.CommandSummary(proc.cmd)))
 	err = proc.stop(ctx, pid, false)
 
-	// Force-kill after a delay if the process is still running. Previously
-	// this goroutine reused outer-scope `pid, err` via closure (using `=`,
-	// not `:=`), which raced if Stop was called twice. Local shadowing
-	// isolates the deferred force-kill state.
+	// Stop returns only once the process is gone. The SIGKILL for a process
+	// that ignores SIGTERM used to be left to a goroutine three seconds later:
+	// a caller that exited first, or an environment whose client was closed
+	// first, never sent it, and the process kept running in a container that
+	// stays up. NativeProc.Stop waits for its escalation the same way.
 	//
-	// Use a fresh, bounded context detached from the caller's ctx: the outer
-	// ctx is frequently cancelled the moment Stop returns (it's a setup/
-	// teardown context), which would leave the delayed FindPid operating on a
-	// dead context. The independent context keeps the force-kill correct even
-	// when Stop is called repeatedly during error recovery / test cleanup.
-	go func() {
-		forceCtx, forceCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer forceCancel()
-		time.Sleep(3 * time.Second)
-		forcePID, findErr := proc.FindPid(forceCtx)
-		if forcePID < 0 {
-			return // process already exited, nothing to do
-		}
-		if findErr != nil {
-			w.Warn("could not get PID for force-kill (process may already have exited)", wool.ErrField(findErr))
-			return
-		}
-		_ = proc.stop(forceCtx, forcePID, true)
-	}()
+	// The wait runs on a bounded context detached from the caller's: ctx is
+	// frequently a teardown context, cancelled the moment Stop is asked.
+	settleCtx, settleCancel := context.WithTimeout(context.WithoutCancel(ctx), dockerStopTermGrace+dockerStopKillBudget)
+	defer settleCancel()
+	if settleErr := proc.settleStop(settleCtx); err == nil {
+		err = settleErr
+	}
 	return err
+}
+
+// Stop budgets. dockerStopTermGrace is what a process gets to honour SIGTERM
+// before it is killed; dockerStopKillBudget bounds the kill and the proof that
+// it worked against a slow daemon.
+const (
+	dockerStopTermGrace  = 3 * time.Second
+	dockerStopKillBudget = 10 * time.Second
+	dockerStopPoll       = 50 * time.Millisecond
+)
+
+// settleStop waits for the process to exit after its SIGTERM, kills it when
+// the grace runs out, and reports a process that survives even that.
+func (proc *DockerProc) settleStop(ctx context.Context) error {
+	w := wool.Get(ctx).In("DockerProc.Stop")
+	gone := func(until time.Time) (bool, int, error) {
+		for {
+			pid, err := proc.FindPid(ctx)
+			if err != nil {
+				return false, 0, err
+			}
+			if pid < 0 {
+				return true, 0, nil
+			}
+			if !time.Now().Before(until) {
+				return false, pid, nil
+			}
+			select {
+			case <-ctx.Done():
+				return false, pid, ctx.Err()
+			case <-time.After(dockerStopPoll):
+			}
+		}
+	}
+	exited, pid, err := gone(time.Now().Add(dockerStopTermGrace))
+	if err != nil {
+		return w.Wrapf(err, "cannot confirm the process stopped")
+	}
+	if exited {
+		return nil
+	}
+	w.Debug("process ignored SIGTERM, killing", wool.Field("pid", pid))
+	if err := proc.stop(ctx, pid, true); err != nil {
+		return err
+	}
+	deadline, _ := ctx.Deadline()
+	exited, pid, err = gone(deadline)
+	if err != nil {
+		return w.Wrapf(err, "cannot confirm the process was killed")
+	}
+	if !exited {
+		return w.NewError("process %d survived SIGKILL", pid)
+	}
+	return nil
 }
 
 func (proc *DockerProc) stop(ctx context.Context, pid int, force bool) error {
