@@ -117,8 +117,33 @@ func TestDefaultHTTPStatusesCannotBeMutatedByCallers(t *testing.T) {
 	require.True(t, resources.HTTPStatusAccepted(probe, 200))
 }
 
-// Adding the health field must not disturb the hash of an endpoint that
-// declares none, or consumers keyed off it re-run everything on upgrade.
+// The hash answers "did these endpoints change" inside one process: equal
+// endpoints hash equally however they were built, and a changed API detail
+// changes the hash. It is not a value to store: see endpointHash.
+func TestEndpointHashFollowsTheAPIDetails(t *testing.T) {
+	ctx := context.Background()
+	endpoint := func(secure bool) *basev1.Endpoint {
+		return &basev1.Endpoint{Name: "web", Api: standards.HTTP, ApiDetails: &basev1.API{
+			Value: &basev1.API_Http{Http: &basev1.HttpAPI{Secured: secure}},
+		}}
+	}
+	first, err := resources.EndpointHash(ctx, endpoint(false))
+	require.NoError(t, err)
+	again, err := resources.EndpointHash(ctx, endpoint(false))
+	require.NoError(t, err)
+	require.Equal(t, first, again)
+
+	changed, err := resources.EndpointHash(ctx, endpoint(true))
+	require.NoError(t, err)
+	require.NotEqual(t, first, changed, "a changed API detail is a changed endpoint")
+
+	bare, err := resources.EndpointHash(ctx, &basev1.Endpoint{Name: "web", Api: standards.HTTP})
+	require.NoError(t, err)
+	require.NotEqual(t, changed, bare)
+}
+
+// Hashing the same endpoints twice in one process gives one answer, with or
+// without a health declaration.
 func TestEndpointHashIsStableForEndpointsWithoutHealth(t *testing.T) {
 	ctx := context.Background()
 	_, endpoints := loadReadinessService(t, "customized", "saas")
