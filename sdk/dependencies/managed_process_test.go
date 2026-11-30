@@ -372,8 +372,11 @@ func TestManagedProcess_RepeatedRunsDoNotLeak(t *testing.T) {
 		}
 		reapTestGroup(t, mp)
 		_ = readPID(t, mp)
-		if err := mp.Kill(); err != nil {
-			t.Fatalf("Kill: %v", err)
+		// The same teardown as Kill, with the Ctrl-C grace: what is counted is
+		// what a run leaves behind, not how long SIGTERM is waited for. Kill's
+		// own grace is held by KillReapsTermResistantDescendant.
+		if err := mp.killWithin(signalTermGrace); err != nil {
+			t.Fatalf("kill: %v", err)
 		}
 	}
 

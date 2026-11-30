@@ -123,7 +123,7 @@ func TestControlServerWithoutHandshakeIsReportedNotDowngraded(t *testing.T) {
 func TestControlSocketNeverBoundIsReportedAsAMissingCapability(t *testing.T) {
 	// The deadline is the assertion here: a CLI that never binds the socket
 	// must be reported as a missing capability rather than waited on forever.
-	runFailingSession(t, "no-socket", 10*time.Second, session.SocketEnvironment)
+	runFailingSession(t, "no-socket", 2*time.Second, session.SocketEnvironment)
 }
 
 // runFailingSession starts one default session against a misbehaving control
@@ -279,7 +279,7 @@ func TestRejectedOptionsDoNotOrphanAControlDirectory(t *testing.T) {
 // never answers the RPC, so the connection stays healthy and nothing else
 // bounds the call — without its own timeout WithDependencies waits forever.
 func TestHandshakeTimesOutAgainstAStalledServer(t *testing.T) {
-	runFailingSession(t, "hang-handshake", 5*time.Second, "session handshake with the CLI server")
+	runFailingSession(t, "hang-handshake", 3*time.Second, "session handshake with the CLI server")
 }
 
 func TestHandshakeReportsVersionSkewAsAnUpgrade(t *testing.T) {
@@ -305,7 +305,7 @@ func TestReadinessOverrunIsAttributedToTheStalledDependency(t *testing.T) {
 	t.Setenv("FAKE_CONTROL_RECORD_DIR", t.TempDir())
 	t.Setenv("FAKE_CONTROL_MODE", "stalled-dependency")
 
-	_, err := WithDependencies(context.Background(), WithTimeout(5*time.Second))
+	_, err := WithDependencies(context.Background(), WithTimeout(3*time.Second))
 	if err == nil {
 		t.Fatal("WithDependencies() accepted a flow that never became ready")
 	}
@@ -369,7 +369,7 @@ func TestLegacyFlowStatusStillReportsTheAggregateVerdict(t *testing.T) {
 	t.Setenv("FAKE_CONTROL_RECORD_DIR", t.TempDir())
 	t.Setenv("FAKE_CONTROL_MODE", "legacy-flow")
 
-	_, err := WithDependencies(context.Background(), WithTimeout(5*time.Second))
+	_, err := WithDependencies(context.Background(), WithTimeout(3*time.Second))
 	if err == nil {
 		t.Fatal("WithDependencies() accepted a flow that never became ready")
 	}
@@ -380,7 +380,7 @@ func TestLegacyFlowStatusStillReportsTheAggregateVerdict(t *testing.T) {
 	if len(overrun.Pending()) != 0 {
 		t.Fatalf("Pending() = %v, want nothing attributed when the flow reported no entries", overrun.Pending())
 	}
-	if got := err.Error(); got != "timeout waiting for flow to be ready after 5s" {
+	if got := err.Error(); got != "timeout waiting for flow to be ready after 3s" {
 		t.Fatalf("error = %q, want the unadorned flow-wide message", got)
 	}
 }
