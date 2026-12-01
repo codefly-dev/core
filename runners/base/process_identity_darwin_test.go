@@ -157,6 +157,109 @@ func TestInspectDarwinProcessAuthenticatesUnlinkedRunningExecutable(t *testing.T
 	}
 }
 
+// TestInspectDarwinProcessStartsNoProcess pins identity inspection to system
+// calls. A build without cgo once read the executable through gopsutil, which
+// there runs lsof: every inspection forked, and an agent that looks at its
+// launcher four times a second kept one lsof alive for as long as it ran.
+//
+// PATH names an empty directory, so an inspection that needs any command fails
+// to find it. The race detector builds with cgo, where gopsutil never needed
+// lsof, so this discriminates under CGO_ENABLED=0 — how agents are released.
+func TestInspectDarwinProcessStartsNoProcess(t *testing.T) {
+	executable, command, readyPath := startCopiedRegistryHelper(t)
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitForTestFile(t, readyPath)
+	own, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err = filepath.EvalSymlinks(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", t.TempDir())
+	if path, err := exec.LookPath("lsof"); err == nil {
+		t.Fatalf("lsof is still reachable at %s", path)
+	}
+	targets := []struct {
+		name       string
+		pid        int
+		executable string
+	}{
+		{name: "this process", pid: os.Getpid(), executable: filepath.Base(own)},
+		{name: "a child", pid: command.Process.Pid, executable: filepath.Base(executable)},
+	}
+	for _, target := range targets {
+		t.Run(target.name, func(t *testing.T) {
+			for range 200 {
+				identity, err := inspectProcess(target.pid)
+				if err != nil {
+					t.Fatalf("inspect %d with no command reachable: %v", target.pid, err)
+				}
+				if identity.pid != target.pid || identity.executable != target.executable {
+					t.Fatalf("identity = %+v, want executable %q", identity, target.executable)
+				}
+			}
+		})
+	}
+}
+
+// TestInspectDarwinProcessNamesTheExecutableLsofNamed keeps the executable
+// identity equal to the one releases built without cgo recorded. Those read it
+// from lsof, and a session ledger witness written by one is compared against
+// what this build inspects (sessionledger.Witness.Matches). Both name the file
+// behind the process and not the path it was started by, so the process is
+// started through a symbolic link, which is where the two would part.
+func TestInspectDarwinProcessNamesTheExecutableLsofNamed(t *testing.T) {
+	executable, command, readyPath := startCopiedRegistryHelper(t)
+	link := filepath.Join(filepath.Dir(executable), "started-through-this-link")
+	if err := os.Symlink(executable, link); err != nil {
+		t.Fatal(err)
+	}
+	command.Path, command.Args[0] = link, link
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitForTestFile(t, readyPath)
+
+	identity, err := inspectProcess(command.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity.executable != filepath.Base(executable) {
+		t.Fatalf("executable = %q, want the linked file %q", identity.executable, filepath.Base(executable))
+	}
+	recorded := sanitizeExecutableIdentity(lsofExecutablePath(t, command.Process.Pid))
+	if identity.executable != recorded {
+		t.Fatalf("executable = %q, but a release reading lsof recorded %q", identity.executable, recorded)
+	}
+}
+
+// lsofExecutablePath reads a process's executable exactly as gopsutil v3.24.5
+// does without cgo: the name of the first text mapping `lsof -Fpfn` lists.
+func lsofExecutablePath(t *testing.T, pid int) string {
+	t.Helper()
+	output, err := exec.Command("lsof", "-p", fmt.Sprint(pid), "-Fpfn").Output()
+	if err != nil {
+		t.Fatalf("lsof: %v", err)
+	}
+	lines := strings.Split(string(output), "\n")
+	texts := 0
+	for index := 1; index < len(lines); index++ {
+		if lines[index] != "ftxt" {
+			continue
+		}
+		if texts++; texts == 2 {
+			return lines[index-1][1:]
+		}
+	}
+	t.Fatalf("lsof listed %d text mappings for %d", texts, pid)
+	return ""
+}
+
 func TestReapStaleProcessGroupsTerminatesAuthenticatedUnlinkedExecutable(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	executable, command, readyPath := startCopiedRegistryHelper(t)
