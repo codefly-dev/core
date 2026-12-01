@@ -39,14 +39,7 @@ func inspectProcess(pid int) (processIdentity, error) {
 	if err != nil {
 		return processIdentity{}, err
 	}
-	proc, err := process.NewProcess(int32(pid))
-	if err != nil {
-		if darwinProcessNotFound(err) {
-			return processIdentity{}, errProcessNotFound
-		}
-		return processIdentity{}, err
-	}
-	executablePath, err := proc.Exe()
+	executablePath, err := readDarwinExecutablePath(pid)
 	if err != nil {
 		if darwinProcessNotFound(err) {
 			return processIdentity{}, errProcessNotFound
@@ -83,6 +76,55 @@ func inspectProcess(pid int) (processIdentity, error) {
 		startID:    uint64(info.Proc.P_starttime.Sec)*1_000_000 + uint64(info.Proc.P_starttime.Usec),
 		executable: executable,
 	}, nil
+}
+
+// readDarwinExecutablePath asks the kernel for the path of the file pid
+// executes: proc_pidpath(3), made as the system call libproc wraps.
+//
+// It must never start a process. This is read on every identity inspection,
+// and an agent inspects its launcher four times a second for as long as it
+// runs (runstate.Birth.Gone). gopsutil's Exe is proc_pidpath only in a cgo
+// build; without cgo, which is how every agent and the CLI are released, it
+// runs `lsof -p <pid> -Fpfn` instead, so each inspection was a fork and exec
+// that walks the target's whole file table: about a quarter of a second each,
+// one permanently in flight per agent, and a third of a 43-service
+// composition's machine spent in the kernel.
+//
+// The kernel resolves the path from the executable's vnode, which is what lsof
+// printed for the same process: an absolute path with every symbolic link
+// resolved, following a rename. kern.procargs2 is not a substitute: it holds
+// the path exec was given, which names a symbolic link or a relative path as
+// typed, and records written through lsof would stop matching.
+//
+// ESRCH means pid names nothing. ENOENT means the path is gone, and says
+// nothing about the process: its executable was unlinked, or it is a zombie.
+func readDarwinExecutablePath(pid int) (string, error) {
+	const (
+		procInfoCallPIDInfo    = 0x2
+		procPIDPathInfo        = 11
+		procPIDPathInfoMaxSize = 4 * 1024 // PROC_PIDPATHINFO_MAXSIZE, 4*MAXPATHLEN
+	)
+	var path [procPIDPathInfoMaxSize]byte
+	_, _, errno := syscall.Syscall6(
+		syscall.SYS_PROC_INFO,
+		procInfoCallPIDInfo,
+		uintptr(pid),
+		procPIDPathInfo,
+		0,
+		uintptr(unsafe.Pointer(&path)),
+		unsafe.Sizeof(path),
+	)
+	runtime.KeepAlive(&path)
+	if errno != 0 {
+		return "", errno
+	}
+	// The call reports success as zero, not as a length: the path ends at its
+	// terminator.
+	end := bytes.IndexByte(path[:], 0)
+	if end < 0 {
+		return "", errors.New("process executable path is unterminated")
+	}
+	return string(path[:end]), nil
 }
 
 // darwinProcessNotFound normalizes disappearance contracts that prove the PID
