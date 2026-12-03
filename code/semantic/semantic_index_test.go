@@ -216,6 +216,97 @@ func TestSemanticIndexReportsDegradedAndNotAttemptedCoverage(t *testing.T) {
 	})
 }
 
+func TestSemanticIndexDistinguishesEmptyAndUninspectedSource(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		files  map[string]string
+		state  basev1.SemanticIndexState
+		unread string
+	}{
+		{name: "empty root", state: basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_COMPLETE},
+		{name: "declarative service", files: map[string]string{
+			"README.md":                             "# Store\n",
+			"service.codefly.yaml":                  "name: store\n",
+			"proto/api.proto":                       "syntax = \"proto3\";\npackage example;\n",
+			"configurations/local/store.secret.env": "EXAMPLE=value\n",
+		}, state: basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_COMPLETE},
+		{name: "unsupported source", files: map[string]string{"main.rb": "puts 'hello'\n"}, state: basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_NOT_ATTEMPTED, unread: "main.rb"},
+		{name: "mixed languages", files: map[string]string{"main.go": "package main\n", "main.rb": "puts 'hello'\n"}, state: basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_DEGRADED, unread: "main.rb"},
+		{name: "docs directory is not an exemption", files: map[string]string{"docs/main.rb": "puts 'hello'\n"}, state: basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_NOT_ATTEMPTED, unread: "docs/main.rb"},
+		{name: "config directory is not an exemption", files: map[string]string{"config/main.rb": "puts 'hello'\n"}, state: basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_NOT_ATTEMPTED, unread: "config/main.rb"},
+		{name: "unknown executable", files: map[string]string{"start": "#!/usr/bin/env ruby\nputs 'hello'\n"}, state: basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_NOT_ATTEMPTED, unread: "start"},
+		{name: "markdown with expressions", files: map[string]string{"page.mdx": "export const x = call()\n"}, state: basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_NOT_ATTEMPTED, unread: "page.mdx"},
+		{name: "SQL is executable source", files: map[string]string{"migration.sql": "SELECT current_user;\n"}, state: basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_NOT_ATTEMPTED, unread: "migration.sql"},
+		{name: "config can execute", files: map[string]string{"app.config.js": "import pg from 'pg';\npg.connect();\n"}, state: basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_COMPLETE},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for name, body := range tc.files {
+				filename := filepath.Join(root, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filename, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			response, err := newSemanticServer(root).Execute(t.Context(), &codev1.CodeRequest{Operation: &codev1.CodeRequest_GetSemanticIndex{GetSemanticIndex: &codev1.GetSemanticIndexRequest{}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			index := response.GetGetSemanticIndex()
+			if response.GetFailure() != nil || index.GetState() != tc.state {
+				t.Fatalf("index = %v; failure = %v", index, response.GetFailure())
+			}
+			if tc.unread == "" {
+				if len(index.GetIssues()) != 0 {
+					t.Fatalf("issues = %v", index.GetIssues())
+				}
+			} else if len(index.GetIssues()) != 1 || index.GetIssues()[0].GetCode() != "unsupported_source" || index.GetIssues()[0].GetPath() != tc.unread {
+				t.Fatalf("issues = %v, want unsupported path %s", index.GetIssues(), tc.unread)
+			}
+			if tc.name == "config can execute" && (len(index.GetFiles()) != 1 || len(index.GetFiles()[0].GetCalls()) == 0) {
+				t.Fatalf("executable config was not inspected: %v", index)
+			}
+		})
+	}
+}
+
+func TestSemanticIndexDoesNotFollowOrExemptSymlinkEntries(t *testing.T) {
+	for _, name := range []string{"README.md", "api.proto", "linked.go", "directory", "missing.env"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			target := filepath.Join(t.TempDir(), "outside.go")
+			switch name {
+			case "directory":
+				target = t.TempDir()
+			case "missing.env": // A dangling link must also remain uninspected.
+			default:
+				if err := os.WriteFile(target, []byte("package external\nfunc NeverProjectThis() {}\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+				t.Fatal(err)
+			}
+			response, err := newSemanticServer(root).Execute(t.Context(), &codev1.CodeRequest{Operation: &codev1.CodeRequest_GetSemanticIndex{GetSemanticIndex: &codev1.GetSemanticIndexRequest{}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			index := response.GetGetSemanticIndex()
+			if response.GetFailure() != nil || index.GetState() != basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_DEGRADED || len(index.GetIssues()) != 1 || index.GetIssues()[0].GetCode() != "unsupported_source" || index.GetIssues()[0].GetPath() != name {
+				t.Fatalf("uninspected symlink: %v; failure: %v", index, response.GetFailure())
+			}
+			if len(index.GetFiles()) != 1 || index.GetFiles()[0].GetPath() != "main.go" || len(index.GetSymbols()) != 0 {
+				t.Fatalf("symlink target was projected: %v", index)
+			}
+		})
+	}
+}
+
 func TestSemanticIndexTraversesLocalDirectorySymlinkRoot(t *testing.T) {
 	project := t.TempDir()
 	if err := os.WriteFile(filepath.Join(project, "app.py"), []byte("def run():\n    return 1\n"), 0o644); err != nil {
