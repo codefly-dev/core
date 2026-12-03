@@ -112,15 +112,22 @@ func (a *Analyzer) SemanticIndex(ctx context.Context, sourceDir string, fs code.
 			}
 			return nil
 		}
-		definition, ok := semanticLanguageForExtension(strings.ToLower(filepath.Ext(entry.Name())))
-		if !ok {
-			return nil
-		}
 		relative, err := filepath.Rel(sourceDir, filename)
 		if err != nil {
 			return err
 		}
 		relative = filepath.ToSlash(relative)
+		if !entry.Type().IsRegular() {
+			index.Issues = append(index.Issues, semanticIssue("unsupported_source", relative, "non-regular source entry was not inspected"))
+			return nil
+		}
+		definition, ok := semanticLanguageForExtension(strings.ToLower(filepath.Ext(entry.Name())))
+		if !ok {
+			if !code.IsSemanticDataFile(relative) {
+				index.Issues = append(index.Issues, semanticIssue("unsupported_source", relative, "file format has no semantic analyzer and is not classified as data"))
+			}
+			return nil
+		}
 		info, err := fs.Stat(filename)
 		if err != nil {
 			return err
@@ -174,14 +181,27 @@ func (a *Analyzer) SemanticIndex(ctx context.Context, sourceDir string, fs code.
 		return index.Issues[i].GetCode() < index.Issues[j].GetCode()
 	})
 	switch {
-	case len(index.Files) == 0 && len(index.Issues) == 0:
-		index.Issues = append(index.Issues, semanticIssue("unsupported_source", "", "no supported semantic source files were found"))
+	case len(index.Files) == 0 && onlyUnsupportedSource(index.Issues):
+		// Keep the distinction between a scan with no executable source and
+		// one whose executable source could not be inspected at all.
 	case len(index.Issues) > 0:
 		index.State = basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_DEGRADED
 	default:
 		index.State = basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_COMPLETE
 	}
 	return index, nil
+}
+
+func onlyUnsupportedSource(issues []*basev1.SemanticIssue) bool {
+	if len(issues) == 0 {
+		return false
+	}
+	for _, issue := range issues {
+		if issue.GetCode() != "unsupported_source" {
+			return false
+		}
+	}
+	return true
 }
 
 func semanticLanguageForExtension(extension string) (semanticLanguage, bool) {

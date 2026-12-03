@@ -131,6 +131,21 @@ projection a language agent already produces (`Code.GetSemanticIndex`) — so it
 parses no language and reads no file. A `Finding` names the rule, the
 forbidden symbol, the file and, for a call, the line.
 
+The semantic analyzer reports a complete empty index when a source-root scan
+finds only data or no files. Core classifies data by format (for example YAML,
+JSON, TOML, plain Markdown, protobuf schemas and dotenv files), exact metadata
+filenames, and registered binary artifacts; it does not inspect binary code.
+Directory roles never exempt source. Executable configuration is still parsed.
+An unknown or unsupported source format produces an `unsupported_source` issue
+with its path, including in a mixed-language tree: a Go file cannot hide an
+uninspected Ruby file. Unsupported-only trees remain `NOT_ATTEMPTED`; partial
+coverage is `DEGRADED`. SQL, shell and embedded-code formats without an analyzer
+are not classified as data. Consumers must preserve these coverage gaps rather
+than treating an empty findings list as a clean check.
+The existing `code.SkipInspectionDir` policy still excludes dependency, build
+output and dot-directory trees. A complete index describes that inspection
+scope, not an audit of excluded directories or compiled artifacts.
+
 It reports what it can be sure of and nothing else:
 
 | Clause | Matches when |
