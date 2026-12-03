@@ -32,7 +32,7 @@ const (
 // harness holds the real signer and verifier every test in this package runs
 // against: no fake crypto, no stubbed verification.
 type harness struct {
-	t         *testing.T
+	t         testing.TB
 	authority *workcontext.Authority
 	public    ed25519.PublicKey
 	clock     time.Time
@@ -42,7 +42,7 @@ type harness struct {
 	seals     *workcontext.MemorySealSource
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t testing.TB) *harness {
 	t.Helper()
 	public, private, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)

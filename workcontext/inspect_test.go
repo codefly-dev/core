@@ -411,6 +411,7 @@ func TestInspectorHoldsNoSourceAndInspectedCarriesNothingACalleeActsOn(t *testin
 	require.Equal(t, []string{
 		"Issuer string",
 		"Keys map[string]ed25519.PublicKey",
+		"VerificationKeys workcontext.VerificationKeys",
 		"Now func() time.Time",
 		"Skew time.Duration",
 		"TrustTheConformanceFixtureKey bool",

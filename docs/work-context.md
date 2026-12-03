@@ -547,7 +547,7 @@ sentinel no branch can produce is worse than no sentinel. The two
 
 **A wire contract has exactly one implementation, in the repository that owns
 the type.** The Work Context is a core proto, so core's `workcontext` — the
-deterministic proto marshal, Ed25519 over those bytes — is the only mint and
+deterministic proto marshal and version-selected signature over those bytes — is the only mint and
 the only verify. Nothing else may sign, verify or re-encode one.
 
 That rule is written here because it was broken here. A second implementation
@@ -896,3 +896,27 @@ entrypoint, and it is again one body, not a new strength:
   issuer that performed the capability's effect on the strength of a read-back
   would have used the capability without consuming it — that is a misuse of
   this entrypoint, and the reason it returns a type that can do nothing.
+
+
+## Work Context signature versions
+
+The signed, deterministic `WorkContextV1` claims carry the envelope version in
+`typ` and the algorithm in `algorithm`. The transport remains two unpadded
+base64url segments separated by a period, and the maximum encoded size remains
+32 KiB. Both suites sign the canonical payload, which includes the key ID.
+
+| Version | Algorithm | Signature input |
+| --- | --- | --- |
+| `codefly.work-context/v1` | `Ed25519` | Canonical payload |
+| `codefly.work-context/v2` | `ML-DSA-87` | Canonical payload, pure FIPS 204 ML-DSA with the UTF-8 context `codefly.work-context/v2` |
+
+A verifier selects the trusted public key by ID, then checks that the key's
+algorithm matches the signed suite. Unknown suites and ambiguous key IDs are
+refused. An issuer opts into v2 through `Authority.Signer` with an ML-DSA-87
+public key. Key discovery can use `MarshalVerificationKey` and
+`ParseVerificationKey` with the trusted issuer's algorithm and raw key bytes.
+During rotation verifiers can accept multiple IDs. Removing an ID also refuses
+a previously verified token on `Recheck`; derivation continues to require the
+issuer's active signing key. Use distinct key IDs across suites. Ed25519-only
+clients refuse v2 until upgraded. This changes Work Context capabilities only;
+admission stamps, release signatures and transport keys have separate owners.

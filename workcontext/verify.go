@@ -3,6 +3,7 @@ package workcontext
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"fmt"
 	"slices"
@@ -30,6 +31,9 @@ type Verifier struct {
 
 	// Keys are the issuer's public keys by key id.
 	Keys map[string]ed25519.PublicKey
+
+	// VerificationKeys accepts versioned signature suites. An ID shared with Keys is ambiguous and refused.
+	VerificationKeys VerificationKeys
 
 	// Revisions answers the issuer's current authorization revision, which
 	// is how revocation reaches a capability already in flight.
@@ -122,7 +126,7 @@ func (v *Verifier) authenticate(wc *basev1.WorkContextV1, claims, signature []by
 	if err != nil {
 		return err
 	}
-	if !ed25519.Verify(key, claims, signature) {
+	if !verifyClaims(key, wc.GetAlgorithm(), claims, signature) {
 		return fmt.Errorf("%w: signature does not verify under key %q as this verifier holds it now",
 			ErrInvalid, wc.GetKeyId())
 	}
@@ -222,21 +226,22 @@ func checkIssuedAt(wc *basev1.WorkContextV1, notBefore, expires, now time.Time, 
 	return nil
 }
 
-func (v *Verifier) resolveKey(keyID string) (ed25519.PublicKey, error) {
-	key, known := v.Keys[keyID]
+func (v *Verifier) resolveKey(keyID string) (crypto.PublicKey, error) {
+	key, known := v.VerificationKeys[keyID]
+	if legacy, found := v.Keys[keyID]; found {
+		if known {
+			return nil, fmt.Errorf("%w: ambiguous verification key %q", ErrInvalid, keyID)
+		}
+		key, known = legacy, true
+	}
 	if !known {
-		return nil, fmt.Errorf("%w: no verification key %q; this verifier does not hold, or no longer holds, the key named by this capability",
-			ErrInvalid, keyID)
+		return nil, fmt.Errorf("%w: no verification key %q; this verifier does not hold, or no longer holds, the key named by this capability", ErrInvalid, keyID)
 	}
-	// ed25519.Verify PANICS on a key that is not PublicKeySize bytes. A
-	// malformed key verifies nothing, which is a refusal like any other.
-	if len(key) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("%w: verification key %q is %d bytes, not %d",
-			ErrInvalid, keyID, len(key), ed25519.PublicKeySize)
+	if _, err := keyAlgorithm(key); err != nil {
+		return nil, fmt.Errorf("%w: verification key %q: %v", ErrInvalid, keyID, err)
 	}
-	if !v.TrustTheConformanceFixtureKey && isFixtureKey(key) {
-		return nil, fmt.Errorf("%w: key %q is the conformance fixture key, which anyone can derive from core's source; set TrustTheConformanceFixtureKey only in a conformance run",
-			ErrInvalid, keyID)
+	if k, ok := key.(ed25519.PublicKey); ok && !v.TrustTheConformanceFixtureKey && isFixtureKey(k) {
+		return nil, fmt.Errorf("%w: key %q is the conformance fixture key, which anyone can derive from core's source; set TrustTheConformanceFixtureKey only in a conformance run", ErrInvalid, keyID)
 	}
 	return key, nil
 }

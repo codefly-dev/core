@@ -356,7 +356,7 @@ func (v *Verifier) Recheck(ctx context.Context, verified *Verified) error {
 	}
 	// The SAME inputs Verify requires, because a verifier that could not have
 	// verified this capability must not report on it either.
-	if v.Revisions == nil || v.Grants == nil || v.Seals == nil || len(v.Keys) == 0 {
+	if v.Revisions == nil || v.Grants == nil || v.Seals == nil || len(v.Keys)+len(v.VerificationKeys) == 0 {
 		return fmt.Errorf("work context: verifier is missing a revision source, grant source, seal source or key set")
 	}
 	wc := verified.claims()

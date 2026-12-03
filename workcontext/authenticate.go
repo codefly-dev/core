@@ -153,6 +153,9 @@ type Authenticator struct {
 	// Keys are the issuer's public keys by key id.
 	Keys map[string]ed25519.PublicKey
 
+	// VerificationKeys accepts versioned signature suites. An ID shared with Keys is ambiguous and refused.
+	VerificationKeys VerificationKeys
+
 	// Seals answers the live installation, principal-epoch, build and
 	// operation-binding state the capability's seal is compared against.
 	// Required: see the type comment for why there is no seal-less mode.
@@ -225,7 +228,7 @@ func (a *Authenticator) verifier() (*Verifier, error) {
 		return nil, fmt.Errorf("work context: authenticator names no issuer")
 	case a.Audience == "":
 		return nil, fmt.Errorf("work context: authenticator names no audience")
-	case len(a.Keys) == 0:
+	case len(a.Keys)+len(a.VerificationKeys) == 0:
 		return nil, fmt.Errorf("work context: authenticator holds no verification key")
 	case a.Seals == nil:
 		return nil, fmt.Errorf("work context: authenticator is missing a seal source; there is no mode in which the seal comparison is skipped")
@@ -239,6 +242,7 @@ func (a *Authenticator) verifier() (*Verifier, error) {
 		Issuer:                        a.Issuer,
 		Audience:                      a.Audience,
 		Keys:                          a.Keys,
+		VerificationKeys:              a.VerificationKeys,
 		Revisions:                     a.Revisions,
 		Replay:                        a.Replay,
 		Grants:                        issuerOnlyGrants{},

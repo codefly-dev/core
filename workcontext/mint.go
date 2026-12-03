@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/base64"
 	"fmt"
 	"slices"
@@ -37,17 +38,8 @@ type Authority struct {
 
 	// Signer signs without the key material being here.
 	//
-	// It exists because "the issuer holds an ed25519.PrivateKey" is an
-	// assumption about custody, not about the capability: a host whose signing
-	// key lives in a cloud key-management service can reach it only through
-	// that service, and taking the material as a constructor argument makes
-	// that host unable to mint at all. Injecting the signing capability instead
-	// leaves the algorithm and the wire format exactly where they were — this
-	// is still Ed25519 over the deterministic protobuf encoding — and moves
-	// only the question of who holds the key.
-	//
-	// Its Public() must be an Ed25519 key, because that is what a v1 capability
-	// declares and what every verifier checks.
+	// Public() selects the suite: Ed25519 mints v1, ML-DSA-87 mints v2.
+	// Remote signers must honor the suite-specific crypto.SignerOpts.
 	Signer crypto.Signer
 
 	// Revisions answers the issuer's current authorization revision. Minting
@@ -137,8 +129,6 @@ func (a *Authority) Start(ctx context.Context, in StartInput) (string, *basev1.W
 	}
 	now := a.now()
 	wc := &basev1.WorkContextV1{
-		Typ:                   Typ,
-		Algorithm:             Algorithm,
 		KeyId:                 a.KeyID,
 		Issuer:                a.Issuer,
 		Audience:              in.Audience,
@@ -298,11 +288,7 @@ func (a *Authority) requireTrustedParent(parent *Verified) error {
 	// Under THIS issuer's own key, as it holds it now. A rotated key refuses
 	// the derivation rather than producing a child signed with new material
 	// from a parent the new material never signed.
-	public, ok := signer.Public().(ed25519.PublicKey)
-	if !ok {
-		return fmt.Errorf("work context: this issuer's signing key is not an ed25519 key")
-	}
-	if !ed25519.Verify(public, payload, signature) {
+	if !verifyClaims(signer.Public(), claims.GetAlgorithm(), payload, signature) {
 		return fmt.Errorf("%w: the parent's signature does not verify under key %q as this issuer holds it now",
 			ErrInvalid, a.KeyID)
 	}
@@ -483,8 +469,6 @@ func (a *Authority) derive(parent *Verified, audience, replay string, expires ti
 		return nil, fmt.Errorf("%w: a derived capability opens a new session and may not reuse its parent's", ErrInvalid)
 	}
 	wc := cloneClaims(parent.Context())
-	wc.Typ = Typ
-	wc.Algorithm = Algorithm
 	wc.KeyId = a.KeyID
 	wc.Issuer = a.Issuer
 	wc.Audience = audience
@@ -582,8 +566,20 @@ func (a *Authority) signingKey() (crypto.Signer, error) {
 	case hasKey && a.Signer != nil:
 		return nil, fmt.Errorf("both Key and Signer are set; an authority has one signing capability")
 	case a.Signer != nil:
-		if _, ok := a.Signer.Public().(ed25519.PublicKey); !ok {
-			return nil, fmt.Errorf("the injected signer's public key is not an ed25519 key")
+		// Check the two supported software signer representations before Public:
+		// the standard methods require an initialized private key.
+		switch k := a.Signer.(type) {
+		case ed25519.PrivateKey:
+			if len(k) != ed25519.PrivateKeySize {
+				return nil, fmt.Errorf("invalid Ed25519 signer length %d", len(k))
+			}
+		case *mldsa.PrivateKey:
+			if k == nil {
+				return nil, fmt.Errorf("missing ML-DSA private key")
+			}
+		}
+		if _, err := keyAlgorithm(a.Signer.Public()); err != nil {
+			return nil, err
 		}
 		return a.Signer, nil
 	case hasKey:
@@ -607,6 +603,14 @@ func (a *Authority) seal(wc *basev1.WorkContextV1) (string, *basev1.WorkContextV
 	if err != nil {
 		return "", nil, fmt.Errorf("work context: authority has no signing key, so it can mint nothing: %w", err)
 	}
+	algorithm, err := keyAlgorithm(signer.Public())
+	if err != nil {
+		return "", nil, err
+	}
+	wc.Typ, wc.Algorithm = Typ, algorithm
+	if algorithm == AlgorithmMLDSA87 {
+		wc.Typ = TypV2
+	}
 	if err := protovalidate.Validate(wc); err != nil {
 		return "", nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
@@ -621,15 +625,9 @@ func (a *Authority) seal(wc *basev1.WorkContextV1) (string, *basev1.WorkContextV
 	if err != nil {
 		return "", nil, fmt.Errorf("work context: marshal: %w", err)
 	}
-	// opts is crypto.Hash(0): Ed25519 signs the message itself, never a digest,
-	// and a signer handed a hash would produce something no verifier accepts.
-	signature, err := signer.Sign(nil, payload, crypto.Hash(0))
+	signature, err := signClaims(signer, algorithm, payload)
 	if err != nil {
-		return "", nil, fmt.Errorf("work context: sign: %w", err)
-	}
-	if len(signature) != ed25519.SignatureSize {
-		return "", nil, fmt.Errorf("work context: the signer returned a %d-byte signature, want %d",
-			len(signature), ed25519.SignatureSize)
+		return "", nil, err
 	}
 	encoded := base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(signature)
 	// The SIZE, bounded by the minter and not only by the reader.

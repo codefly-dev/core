@@ -78,6 +78,9 @@ type Inspector struct {
 	// the type every entrypoint takes.
 	Keys map[string]ed25519.PublicKey
 
+	// VerificationKeys accepts versioned signature suites. An ID shared with Keys is ambiguous and refused.
+	VerificationKeys VerificationKeys
+
 	// Now is the clock, for tests. nil means time.Now.
 	Now func() time.Time
 
@@ -180,7 +183,7 @@ func (i *Inspector) Inspect(token, audience string) (*Inspected, error) {
 	switch {
 	case i.Issuer == "":
 		return nil, fmt.Errorf("work context: inspector names no issuer")
-	case len(i.Keys) == 0:
+	case len(i.Keys)+len(i.VerificationKeys) == 0:
 		return nil, fmt.Errorf("work context: inspector holds no verification key")
 	case audience == "":
 		return nil, fmt.Errorf("work context: inspect needs the route target the hop resolved, and was given none; an empty expectation is not a wildcard")
@@ -192,6 +195,7 @@ func (i *Inspector) Inspect(token, audience string) (*Inspected, error) {
 		Issuer:                        i.Issuer,
 		Audience:                      audience,
 		Keys:                          i.Keys,
+		VerificationKeys:              i.VerificationKeys,
 		Now:                           i.Now,
 		Skew:                          i.Skew,
 		TrustTheConformanceFixtureKey: i.TrustTheConformanceFixtureKey,

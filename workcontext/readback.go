@@ -2,7 +2,6 @@ package workcontext
 
 import (
 	"context"
-	"crypto/ed25519"
 	"fmt"
 	"time"
 
@@ -63,22 +62,18 @@ func (a *Authority) ReadBack(ctx context.Context, encoded string, check ReadBack
 	if err != nil {
 		return nil, fmt.Errorf("work context: read-back: %w", err)
 	}
-	public, ok := signer.Public().(ed25519.PublicKey)
-	if !ok {
-		return nil, fmt.Errorf("work context: read-back: the authority's public key is not an ed25519 key")
-	}
 	// The issuer's own key, under the key id it signs with, and the issuer's
 	// own live state: the verifier a consumer would build, minus the replay
 	// store this question must never touch.
 	v := &Verifier{
-		Issuer:    a.Issuer,
-		Audience:  check.Audience,
-		Keys:      map[string]ed25519.PublicKey{a.KeyID: public},
-		Revisions: a.Revisions,
-		Grants:    check.Grants,
-		Seals:     a.Seals,
-		Now:       a.Now,
-		Skew:      check.Skew,
+		Issuer:           a.Issuer,
+		Audience:         check.Audience,
+		VerificationKeys: VerificationKeys{a.KeyID: signer.Public()},
+		Revisions:        a.Revisions,
+		Grants:           check.Grants,
+		Seals:            a.Seals,
+		Now:              a.Now,
+		Skew:             check.Skew,
 	}
 	wc, err := v.check(ctx, encoded, false)
 	if err != nil {
