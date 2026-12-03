@@ -93,14 +93,14 @@ func TestSealProducesTheSameTokenFromAnInjectedSignerAsFromTheKey(t *testing.T) 
 		"Ed25519 signs the message, never a digest")
 }
 
-func TestSealRefusesASignerWhosePublicKeyIsNotEd25519(t *testing.T) {
+func TestSealRefusesAnUnsupportedSigningKey(t *testing.T) {
 	_, notEd25519, err := generateNonEd25519(t)
 	require.NoError(t, err)
 	authority := &Authority{Issuer: "https://issuer.test", KeyID: "k", Signer: notEd25519}
 
 	_, _, err = authority.seal(soundClaims())
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "not an ed25519 key")
+	require.Contains(t, err.Error(), "unsupported Work Context verification key")
 }
 
 // Accepting both and preferring one would let a caller that set the wrong field

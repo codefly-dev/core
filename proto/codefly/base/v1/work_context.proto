@@ -12,10 +12,16 @@ import "buf/validate/validate.proto";
 // Starting a child agent keeps that tuple and exchanges the parent capability
 // for a new child session capability. It never mutates an existing capability.
 message WorkContextV1 {
-  // typ is fixed to "codefly.work-context/v1".
-  string typ = 1 [(buf.validate.field).string.const = "codefly.work-context/v1"];
-  // algorithm is fixed to "Ed25519".
-  string algorithm = 2 [(buf.validate.field).string.const = "Ed25519"];
+  // Each signed envelope version specifies exactly one signature algorithm.
+  option (buf.validate.message).cel = {
+    id: "work_context.signature_suite"
+    message: "the signature algorithm must match the work context version"
+    expression: "(this.typ == 'codefly.work-context/v1' && this.algorithm == 'Ed25519') || (this.typ == 'codefly.work-context/v2' && this.algorithm == 'ML-DSA-87')"
+  };
+  // typ is the signature envelope version. The claims fields are shared.
+  string typ = 1 [(buf.validate.field).string.in = "codefly.work-context/v1", (buf.validate.field).string.in = "codefly.work-context/v2"];
+  // algorithm names the signature suite bound to typ and the trusted verification key.
+  string algorithm = 2 [(buf.validate.field).string.in = "Ed25519", (buf.validate.field).string.in = "ML-DSA-87"];
   // key_id selects one public verification key during rotation.
   string key_id = 3 [(buf.validate.field).string.min_len = 1, (buf.validate.field).string.max_len = 128];
   // issuer is the authority that verified identity and minted this context.
