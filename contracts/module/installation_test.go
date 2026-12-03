@@ -151,3 +151,33 @@ func TestInstallationFieldsDoNotChangeLegacyEncodedBytes(t *testing.T) {
 		t.Fatalf("legacy fixtures missing: %v", expected)
 	}
 }
+
+// The installation-only role is delivered even when the installation
+// declares no standing operations. Authority decides who may hold it.
+func TestEmptySolutionRoleSurvivesResolve(t *testing.T) {
+	data, err := os.ReadFile("testdata/roles.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract, err := Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract.InstallationRole = "solution"
+	contract.Roles = append(contract.Roles, Role{Name: "solution"})
+	data, err = contract.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract, err = Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := contract.Resolve(values())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.InstallationRole != "solution" || len(resolved.Roles) != 3 || resolved.Roles[2].Name != "solution" || len(resolved.Roles[2].Scopes) != 0 {
+		t.Fatalf("empty installation-only role lost: %+v", resolved)
+	}
+}
