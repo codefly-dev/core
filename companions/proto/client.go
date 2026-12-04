@@ -175,9 +175,19 @@ func generateClient(ctx context.Context, spec clientSpec) error {
 		}
 	}
 
+	if len(spec.sources) > 0 {
+		// The templates' buf.yaml declares dependencies the sources may import.
+		// A temporary tree has no lock of its own, so buf resolves them from the
+		// lock core commits for those templates, never from the registry's
+		// newest commit (see buflock.go). The descriptor-set path carries every
+		// import already and resolves nothing.
+		if err = os.WriteFile(filepath.Join(tmpDir, "buf.lock"), clientBufLock, 0600); err != nil {
+			return w.Wrapf(err, "cannot write buf.lock")
+		}
+	}
+
 	var before func(context.Context, companion.CompanionRunner) error
 	generateArgs := []string{"generate"}
-	depUpdate := len(spec.sources) > 0
 
 	if len(spec.descriptorSet) > 0 {
 		// buf takes every file of a plain FileDescriptorSet as a generation
@@ -229,7 +239,7 @@ func generateClient(ctx context.Context, spec clientSpec) error {
 	}
 
 	name := fmt.Sprintf("proto-%s-%d-%s", spec.service, time.Now().UnixMilli(), spec.language)
-	return runBuf(ctx, name, image, tmpDir, spec.destination, spec.language == languages.GO, depUpdate, generateArgs, before)
+	return runBuf(ctx, name, image, tmpDir, spec.destination, spec.language == languages.GO, generateArgs, before)
 }
 
 // removeForeignOutput deletes the generated trees for the namespaces the

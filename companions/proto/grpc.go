@@ -208,7 +208,7 @@ var clientCompanionBackend companion.Backend
 // runBuf sets up the proto companion over a prepared temp dir and runs buf.
 // before, when set, runs after the runner is initialized but before buf
 // generate (used by the Python facade path to strip the descriptor image).
-func runBuf(ctx context.Context, name string, image *resources.DockerImage, tmpDir, destination string, formatGo bool, depUpdate bool, generateArgs []string, before func(context.Context, companion.CompanionRunner) error) error {
+func runBuf(ctx context.Context, name string, image *resources.DockerImage, tmpDir, destination string, formatGo bool, generateArgs []string, before func(context.Context, companion.CompanionRunner) error) error {
 	w := wool.Get(ctx).In("runBuf", wool.DirField(tmpDir), wool.DirField(destination))
 
 	runner, err := companion.NewCompanionRunner(ctx, companion.CompanionOpts{
@@ -264,12 +264,6 @@ func runBuf(ctx context.Context, name string, image *resources.DockerImage, tmpD
 	}
 
 	var proc base.Proc
-	if depUpdate {
-		if err = updateBufDependencies(ctx, runner); err != nil {
-			return w.Wrapf(err, "cannot update buf")
-		}
-	}
-
 	if before != nil {
 		if err = before(ctx, runner); err != nil {
 			return w.Wrapf(err, "cannot run pre-generate step")
