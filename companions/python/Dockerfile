@@ -5,8 +5,7 @@
 #   - apk packages: not individually pinned — the Alpine repository
 #     supplies current fixes at build time. The published image digest,
 #     rather than the package repository, identifies the resulting bytes.
-#   - uv: pinned via the install-script URL (version is part of the
-#     path), bumping = editing this line + bumping info.codefly.yaml.
+#   - uv: pinned via the version in its upstream install-script URL.
 #   - codefly CLI: copied from the pinned codefly companion base.
 
 # The codefly base image is a build argument: this repository declares which
@@ -40,9 +39,10 @@ RUN apk update && \
 # Pull the codefly CLI from the base image. `/bin/codefly` is on PATH.
 COPY --from=codeflybase /bin/codefly /bin/codefly
 
-# Install uv from astral's pinned static-binary installer. Bump uv by
-# editing this version path AND info.codefly.yaml together.
-RUN curl -LsSf https://astral.sh/uv/0.5.29/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+# Services can require a different Python minor from the image's system Python.
+# Check the resolver ships a managed CPython for this Alpine architecture.
+RUN curl -LsSf https://astral.sh/uv/0.12.16/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+RUN uv python list --only-downloads cpython-3.13 | grep -q 'download available'
 
 # debugpy is the DAP adapter this companion launches
 # (`python -m debugpy.adapter`, see companions/dap/python.go). Pinned like the
