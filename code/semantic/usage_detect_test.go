@@ -190,3 +190,207 @@ def connect(dsn):
 		}
 	}
 }
+
+// The analyzer projects what each import binds, and a contract resolves a
+// call through it: an alias and a name imported on its own are found, a
+// local value spelled like the package is not, and a blank import binds
+// nothing to call.
+func TestAUsageContractResolvesCallsThroughImportBindings(t *testing.T) {
+	contract, err := usagecontract.Parse([]byte(`schema: codefly/usage/v1
+summary: Reach the store only through its library.
+rules:
+  - id: STORE-CONN-001
+    title: Open the store only through the library
+    severity: error
+    since: 1.4.0
+    rationale: A raw connection bypasses the tenant checks.
+    do: Request a scoped reader or writer from the library.
+    detect:
+      - language: go
+        forbid-call: [database/sql.Open, github.com/jackc/pgx/v5/pgxpool.New, github.com/example/postgres.Open]
+      - language: python
+        forbid-call: [psycopg.connect, asyncpg.create_pool]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"store/aliased.go": `package store
+
+import (
+	"context"
+
+	pg "github.com/jackc/pgx/v5/pgxpool"
+)
+
+func Open(ctx context.Context, dsn string) error {
+	_, err := pg.New(ctx, dsn)
+	return err
+}
+`,
+		"store/dot.go": `package store
+
+import . "database/sql"
+
+func Dot(dsn string) error {
+	_, err := Open("pgx", dsn)
+	return err
+}
+`,
+		"store/blank.go": `package store
+
+import _ "database/sql"
+
+func Blank() {}
+`,
+		// The library is imported as pg; postgres is a local value of the
+		// consumer's, whose Open is its own method.
+		"store/local.go": `package store
+
+import pg "github.com/example/postgres"
+
+type opener struct{}
+
+func (opener) Open() error { return nil }
+
+func Local() error {
+	postgres := opener{}
+	if err := postgres.Open(); err != nil {
+		return err
+	}
+	return pg.Open()
+}
+`,
+		"app/aliased.py": `import psycopg as pg
+from asyncpg import create_pool as cp
+
+
+def connect(dsn):
+    pg.connect(dsn)
+    return cp(dsn)
+`,
+		"app/local.py": `import psycopg as pg
+
+
+class Psycopg:
+    def connect(self):
+        return None
+
+
+def run():
+    psycopg = Psycopg()
+    return psycopg.connect()
+`,
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	response, err := newSemanticServer(root).Execute(t.Context(), &codev1.CodeRequest{Operation: &codev1.CodeRequest_GetSemanticIndex{GetSemanticIndex: &codev1.GetSemanticIndexRequest{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := response.GetGetSemanticIndex()
+	if index == nil || index.GetState() != basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_COMPLETE {
+		t.Fatalf("semantic index = %v, failure = %v", index, response.GetFailure())
+	}
+	type found struct {
+		symbol, path string
+		line         int32
+	}
+	var got []found
+	for _, finding := range contract.Detect(index) {
+		got = append(got, found{finding.Symbol, finding.Path, finding.Line})
+	}
+	want := []found{
+		{"psycopg.connect", "app/aliased.py", 6},
+		{"asyncpg.create_pool", "app/aliased.py", 7},
+		{"github.com/jackc/pgx/v5/pgxpool.New", "store/aliased.go", 10},
+		{"database/sql.Open", "store/dot.go", 6},
+		{"github.com/example/postgres.Open", "store/local.go", 14},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+// What each import statement binds, as projected.
+func TestTheAnalyzerProjectsImportBindings(t *testing.T) {
+	const (
+		local       = basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_LOCAL
+		packageName = basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_PACKAGE_NAME
+		blank       = basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_BLANK
+		unqualified = basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_UNQUALIFIED
+	)
+	type binding struct {
+		kind                basev1.SemanticImportBindingKind
+		local, path, member string
+	}
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"a.go": `package a
+
+import (
+	"database/sql"
+	pg "github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/lib/pq"
+	. "strings"
+)
+`,
+		"a.py": `import os.path
+import asyncpg as pg, psycopg
+from asyncpg import create_pool as cp, connect
+from asyncpg import (pool)
+from psycopg.rows import *
+from . import sibling
+from .local import thing as other
+`,
+		"a.rs": "use std::io;\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	response, err := newSemanticServer(root).Execute(t.Context(), &codev1.CodeRequest{Operation: &codev1.CodeRequest_GetSemanticIndex{GetSemanticIndex: &codev1.GetSemanticIndexRequest{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]binding{}
+	projected := map[string]bool{}
+	for _, file := range response.GetGetSemanticIndex().GetFiles() {
+		projected[file.GetPath()] = file.GetImportBindingsProjected()
+		for _, b := range file.GetImportBindings() {
+			got[file.GetPath()] = append(got[file.GetPath()], binding{b.GetKind(), b.GetLocal(), b.GetPath(), b.GetMember()})
+		}
+	}
+	want := map[string][]binding{
+		"a.go": {
+			{packageName, "", "database/sql", ""},
+			{local, "pg", "github.com/jackc/pgx/v5/pgxpool", ""},
+			{blank, "", "github.com/lib/pq", ""},
+			{unqualified, "", "strings", ""},
+		},
+		"a.py": {
+			{local, "os", "os", ""},
+			{local, "pg", "asyncpg", ""},
+			{local, "psycopg", "psycopg", ""},
+			{local, "cp", "asyncpg", "create_pool"},
+			{local, "connect", "asyncpg", "connect"},
+			{local, "pool", "asyncpg", "pool"},
+			{unqualified, "", "psycopg.rows", ""},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %+v\nwant %+v", got, want)
+	}
+	// Rust bindings are not read, and the file says so rather than claiming
+	// it binds nothing.
+	if want := map[string]bool{"a.go": true, "a.py": true, "a.rs": false}; !reflect.DeepEqual(projected, want) {
+		t.Fatalf("projected = %v, want %v", projected, want)
+	}
+}
