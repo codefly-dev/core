@@ -10,7 +10,6 @@ func TestRuntimeEvidenceReportsDetectedEnvironment(t *testing.T) {
 	writeFile(t, dir, "tox.ini", "[tox]\nenvlist = py\n\n[testenv]\ncommands =\n    python -m pytest {posargs}\n")
 	writeFile(t, dir, "pyproject.toml", "[tool.poetry]\nname = \"demo\"\nversion = \"0.1.0\"\n")
 	writeFile(t, dir, ".python-version", "3.11\n")
-	writeFile(t, dir, "requirements/dev.txt", "pytest\n")
 
 	evidence := RuntimeEvidence(dir)
 	for _, want := range []string{
@@ -22,7 +21,6 @@ func TestRuntimeEvidenceReportsDetectedEnvironment(t *testing.T) {
 		"test_output: junit-xml",
 		"uv_args: uv run",
 		"settable_configuration:",
-		"test.provisioning.requirements: SET or APPEND code-unit-relative requirement FILE paths",
 		"test.provisioning.with: SET or APPEND Python package requirement SPECS",
 		"test.provisioning.no_build_isolation: SET true when an editable PEP 517 build",
 		"test.provisioning.persistent_venv: SET true or false",
@@ -30,11 +28,13 @@ func TestRuntimeEvidenceReportsDetectedEnvironment(t *testing.T) {
 		"recovery_policy: preserve the project source install",
 		"test command declaration: tox.ini",
 		"python project/environment declaration: pyproject.toml",
-		"python dependency declaration: requirements/dev.txt",
 	} {
 		if !strings.Contains(evidence, want) {
 			t.Fatalf("runtime evidence missing %q:\n%s", want, evidence)
 		}
+	}
+	if strings.Contains(evidence, "test.provisioning.requirements") {
+		t.Fatalf("runtime evidence must not offer requirement files as configuration:\n%s", evidence)
 	}
 }
 

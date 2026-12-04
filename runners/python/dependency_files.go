@@ -39,35 +39,25 @@ func DependencyConfigCandidates(paths []string) []string {
 // IsDependencyConfigPath reports whether p declares/pins python dependencies.
 func IsDependencyConfigPath(p string) bool {
 	base := strings.ToLower(path.Base(p))
-	dir := strings.ToLower(path.Dir(p))
-	if dir == "." {
+	if path.Dir(p) == "." {
 		switch {
-		case base == "requirements.txt",
-			base == "requirements.in",
-			base == "constraints.txt",
-			base == "pyproject.toml",
+		case base == "pyproject.toml",
+			base == "uv.lock",
 			base == "setup.cfg",
 			base == "setup.py",
 			base == "tox.ini",
-			base == "pipfile",
-			strings.HasPrefix(base, "requirements") && strings.HasSuffix(base, ".txt"),
-			strings.HasPrefix(base, "constraints") && strings.HasSuffix(base, ".txt"):
+			base == "pipfile":
 			return true
 		}
-	}
-	if dir == "requirements" && strings.HasSuffix(base, ".txt") {
-		return true
 	}
 	return false
 }
 
 func dependencyFileRank(p string) int {
-	base := strings.ToLower(path.Base(p))
-	dir := strings.ToLower(path.Dir(p))
-	switch base {
-	case "requirements.txt":
-		return 0
+	switch strings.ToLower(path.Base(p)) {
 	case "pyproject.toml":
+		return 0
+	case "uv.lock":
 		return 1
 	case "setup.cfg":
 		return 2
@@ -75,14 +65,6 @@ func dependencyFileRank(p string) int {
 		return 3
 	case "tox.ini":
 		return 4
-	case "constraints.txt":
-		return 5
 	}
-	if dir == "." && strings.HasPrefix(base, "constraints") && strings.HasSuffix(base, ".txt") {
-		return 5
-	}
-	if strings.Contains(strings.ToLower(p), "requirements") {
-		return 6
-	}
-	return 7
+	return 5
 }

@@ -720,8 +720,8 @@ func iniKey(line string) (key, val string, ok bool) {
 
 // deriveProvisioning reads the project's packaging metadata and produces the uv
 // provisioning map SpecFromFormula consumes: no_project + editable install,
-// python version (pyproject requires-python / .python-version), requirement
-// files (requirements*.txt, requirements/*.txt), and declared test extras/groups
+// python version (pyproject requires-python / .python-version), and declared
+// test extras/groups
 // (PEP 621/735 or setuptools setup.cfg). Best-effort: every field is optional
 // and the tooling inner loop heals what derivation can't see.
 func deriveProvisioning(dir string) map[string]string {
@@ -743,9 +743,6 @@ func deriveProvisioning(dir string) map[string]string {
 	// uv owns the resolver and exposes this exact temporal constraint.
 	if committedAt, ok := repositoryCommitTime(dir); ok {
 		prov["exclude_newer"] = committedAt.UTC().Format(time.RFC3339)
-	}
-	if reqs := deriveRequirementFiles(dir); len(reqs) > 0 {
-		prov["requirements"] = strings.Join(reqs, ",")
 	}
 	// A PEP 517 build backend owns both its static [build-system].requires and
 	// the dynamic requirements returned by hooks such as
@@ -1046,43 +1043,4 @@ func pinFromRequiresPython(constraint string) string {
 		return v
 	}
 	return ""
-}
-
-func deriveRequirementFiles(dir string) []string {
-	var out []string
-	// Top-level requirements*.txt.
-	if entries, err := os.ReadDir(dir); err == nil {
-		for _, e := range entries {
-			n := e.Name()
-			if !e.IsDir() && strings.HasPrefix(n, "requirements") && strings.HasSuffix(n, ".txt") {
-				out = append(out, n)
-			}
-		}
-	}
-	// requirements/ directory (common test-deps layout, e.g. requirements/tests.txt).
-	reqDir := filepath.Join(dir, "requirements")
-	if entries, err := os.ReadDir(reqDir); err == nil {
-		for _, e := range entries {
-			n := e.Name()
-			if e.IsDir() || !strings.HasSuffix(n, ".txt") {
-				continue
-			}
-			if !strings.Contains(n, "test") && !strings.Contains(n, "dev") {
-				continue
-			}
-			// Skip MINIMUM-VERSION pin matrices (e.g. flask's
-			// "tests-pallets-min.txt" pinning click==8.0.0). These are a CI job's
-			// floor-version CONSTRAINT set, NOT the deps to install — installing
-			// them alongside the canonical test deps (and the editable package,
-			// which resolves click==8.1.3) makes the env unsatisfiable
-			// ("click==8.1.3 and click==8.0.0 … unsatisfiable") and blocks every
-			// test. The "-min" infix matches "-min.txt"/"-minimum" without
-			// catching legitimate names like "admin".
-			if strings.Contains(n, "-min") {
-				continue
-			}
-			out = append(out, filepath.Join("requirements", n))
-		}
-	}
-	return out
 }

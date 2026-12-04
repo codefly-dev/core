@@ -1,6 +1,8 @@
 package upgrade
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +11,7 @@ import (
 	"testing"
 
 	builderv1 "github.com/codefly-dev/core/generated/go/codefly/services/builder/v1"
+	"github.com/codefly-dev/core/languages/pythondeps"
 )
 
 func TestDiffMods(t *testing.T) {
@@ -187,88 +190,79 @@ func TestMajorOf(t *testing.T) {
 	}
 }
 
-func TestSplitOnSpecifier(t *testing.T) {
-	cases := map[string]string{
-		"django==4.2.0":           "django",
-		"requests>=2.28":          "requests",
-		"uvicorn[standard]":       "uvicorn",
-		"uvicorn[standard]>=0.29": "uvicorn",
-		"flask~=3.0":              "flask",
-		"  spaces==1.0  ":         "spaces",
-		"plain-name":              "plain-name",
+func TestParseUvLockUpdates(t *testing.T) {
+	report := "Using CPython 3.12.7\nResolved 3 packages in 12ms\nUpdate idna v3.3 -> v3.20, v3.21\nUpdated Django v4.2.0 -> v5.0.1\nAdd new-dep v1.0.0\n"
+	got := parseUvLockUpdates(report)
+	if len(got) != 2 || got[0].Package != "idna" || got[0].From != "3.3" || got[0].To != "3.20, 3.21" ||
+		got[1].Package != "Django" || got[1].From != "4.2.0" || got[1].To != "5.0.1" {
+		t.Fatalf("parseUvLockUpdates = %+v", got)
 	}
-	for in, want := range cases {
-		if got := splitOnSpecifier(in); got != want {
-			t.Errorf("splitOnSpecifier(%q) = %q, want %q", in, got, want)
+	if crossesMajor(got[0]) || !crossesMajor(got[1]) {
+		t.Fatalf("crossesMajor: idna=%v django=%v, want false/true", crossesMajor(got[0]), crossesMajor(got[1]))
+	}
+}
+
+func TestPythonRefusesRequirementFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "requirements.txt"), []byte("django==4.2.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Python(context.Background(), dir, Options{DryRun: true})
+	if !errors.Is(err, pythondeps.ErrRequirementFiles) || !strings.Contains(err.Error(), "requirements.txt") {
+		t.Fatalf("Python = %v, want a requirements-file refusal", err)
+	}
+}
+
+// TestPythonUpgradesTheUvLock runs real uv against PyPI: a project locked at
+// idna 3.3 (published 2021) is offered the newest 3.x by a dry run that
+// leaves uv.lock untouched, then re-locked to exactly that version.
+func TestPythonUpgradesTheUvLock(t *testing.T) {
+	if !have("uv") {
+		t.Fatal("uv is required for Python dependency upgrades")
+	}
+	dir := t.TempDir()
+	pyproject := "[project]\nname = \"demo\"\nversion = \"0.1.0\"\nrequires-python = \">=3.9\"\ndependencies = [\"idna\"]\n"
+	if err := os.WriteFile(filepath.Join(dir, "pyproject.toml"), []byte(pyproject), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := uvLock(context.Background(), dir, "--exclude-newer", "2022-01-01T00:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	// Lift the cutoff the lock recorded so the upgrade can see newer releases.
+	if _, err := uvLock(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(filepath.Join(dir, "uv.lock"))
+	if err != nil || !strings.Contains(string(before), "name = \"idna\"\nversion = \"3.3\"") {
+		t.Fatalf("fixture lock does not pin idna 3.3 (err=%v):\n%s", err, before)
+	}
+
+	plan, err := Python(context.Background(), dir, Options{DryRun: true, Only: []string{"idna"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Changes) != 1 || plan.Changes[0].Package != "idna" || plan.Changes[0].From != "3.3" || crossesMajor(plan.Changes[0]) {
+		t.Fatalf("dry-run changes = %+v, want idna 3.3 -> newest 3.x", plan.Changes)
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, "uv.lock")); string(after) != string(before) {
+		t.Fatal("a dry run rewrote uv.lock")
+	}
+
+	applied, err := Python(context.Background(), dir, Options{Only: []string{"idna"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applied.Changes) != 1 || applied.Changes[0].To != plan.Changes[0].To {
+		t.Fatalf("applied changes = %+v, want %+v", applied.Changes, plan.Changes)
+	}
+	after, _ := os.ReadFile(filepath.Join(dir, "uv.lock"))
+	for _, version := range strings.Split(plan.Changes[0].To, ", ") {
+		if !strings.Contains(string(after), "name = \"idna\"\nversion = \""+version+"\"") {
+			t.Fatalf("uv.lock does not pin idna %s:\n%s", version, after)
 		}
 	}
-}
-
-func TestRewriteRequirements(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "requirements.txt")
-	src := `# top comment
-django==4.2.0
-requests>=2.28
-uvicorn[standard]
-httpx[http2, cli]>=0.27 ; python_version >= "3.9"  # client
-unchanged==1.0
--r dev-requirements.txt
-`
-	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	changes := []*builderv1.UpgradeChange{
-		{Package: "django", To: "5.0.1"},
-		{Package: "requests", To: "2.31.0"},
-		{Package: "Uvicorn", To: "0.30.0"}, // case-insensitive match
-		{Package: "httpx", To: "0.28.1"},
-	}
-	if err := rewriteRequirements(dir, changes); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := os.ReadFile(path)
-	want := `# top comment
-django==5.0.1
-requests==2.31.0
-uvicorn[standard]==0.30.0
-httpx[http2,cli]==0.28.1 ; python_version >= "3.9"  # client
-unchanged==1.0
--r dev-requirements.txt
-`
-	if string(got) != want {
-		t.Fatalf("rewrite mismatch:\nGOT:\n%s\nWANT:\n%s", got, want)
-	}
-}
-
-// A new pin beside the old version's hashes is a file pip refuses, and a pin
-// with the hashes removed is one nothing verifies. Neither is written.
-func TestRewriteRequirementsRefusesAHashPinnedLine(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "requirements.txt")
-	for name, src := range map[string]string{
-		"same line":         "django==4.2.0 --hash=sha256:abc\n",
-		"continuation line": "django==4.2.0 \\\n    --hash=sha256:abc\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			err := rewriteRequirements(dir, []*builderv1.UpgradeChange{{Package: "django", To: "5.0.1"}})
-			if err == nil || !strings.Contains(err.Error(), "pins django by hash") {
-				t.Fatalf("expected a hash refusal, got %v", err)
-			}
-			if got, _ := os.ReadFile(path); string(got) != src {
-				t.Fatalf("the refused file was rewritten:\n%s", got)
-			}
-		})
-	}
-}
-
-func TestRewriteRequirements_missingFile(t *testing.T) {
-	// No requirements.txt exists; should be a no-op, not an error.
-	if err := rewriteRequirements(t.TempDir(), []*builderv1.UpgradeChange{{Package: "x", To: "1"}}); err != nil {
-		t.Fatalf("unexpected: %v", err)
+	if strings.Contains(string(after), "name = \"idna\"\nversion = \"3.3\"") {
+		t.Fatalf("uv.lock still pins idna 3.3:\n%s", after)
 	}
 }
 

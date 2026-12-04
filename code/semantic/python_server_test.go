@@ -32,17 +32,16 @@ func newPythonProject(t *testing.T, files map[string]string) *code.PythonCodeSer
 	return code.NewPythonCodeServer(dir, []code.ServerOption{code.WithSemanticAnalyzer(New())})
 }
 
-func TestPythonProjectInfoReadsPreferredInputRequirements(t *testing.T) {
+// TestPythonProjectInfoRefusesRequirementFiles: dependencies come from
+// pyproject.toml only. A requirements file is never read as dependency
+// evidence; project info reports the pyproject dependencies it has and a
+// typed validation failure naming the file and the uv remedy.
+func TestPythonProjectInfoRefusesRequirementFiles(t *testing.T) {
 	server := newPythonProject(t, map[string]string{
-		"requirements.in": `requests[security]>=2.0; python_version >= '3.10' \
-  --hash=sha256:abcdef1234567890
--r requirements/base.txt
--e git+https://example.test/internal.git#egg=internal_lib
-remote-wheel @ https://example.test/remote.whl; python_version >= '3.11'
-`,
-		"requirements.txt":      "transitive-package==99.0\n",
-		"requirements/base.txt": "pydantic==2.9.0\nRequests==9.9.9\n",
-		"app.py":                "import requests\n",
+		"pyproject.toml":        "[project]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"flask==3.1.2\"]\n",
+		"requirements.txt":      "requests==2.32.5\n",
+		"requirements/base.txt": "pydantic==2.9.0\n",
+		"app.py":                "import flask\n",
 	})
 	response, err := server.Execute(t.Context(), &codev1.CodeRequest{
 		Operation: &codev1.CodeRequest_GetProjectInfo{GetProjectInfo: &codev1.GetProjectInfoRequest{}},
@@ -50,31 +49,25 @@ remote-wheel @ https://example.test/remote.whl; python_version >= '3.11'
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.GetFailure() != nil {
-		t.Fatalf("project info failure = %+v", response.GetFailure())
+	info := response.GetGetProjectInfo()
+	if info == nil || len(info.GetDependencies()) != 1 || info.GetDependencies()[0].GetName() != "flask" {
+		t.Fatalf("project info must carry only pyproject dependencies, got %+v", info)
 	}
-	var got []string
-	for _, dependency := range response.GetGetProjectInfo().GetDependencies() {
-		got = append(got, dependency.GetName()+"@"+dependency.GetVersion())
-		if !dependency.GetDirect() {
-			t.Fatalf("declared dependency is not direct: %+v", dependency)
+	failure := response.GetFailure()
+	if failure.GetCode() != basev1.FailureCode_FAILURE_CODE_VALIDATION_FAILED {
+		t.Fatalf("failure = %+v, want VALIDATION_FAILED", failure)
+	}
+	for _, part := range []string{"requirements.txt", "requirements/base.txt", "uv add"} {
+		if !strings.Contains(failure.GetMessage(), part) {
+			t.Fatalf("refusal %q does not name %q", failure.GetMessage(), part)
 		}
-	}
-	want := []string{
-		"requests@>=2.0",
-		"pydantic@==2.9.0",
-		"internal_lib@git+https://example.test/internal.git",
-		"remote-wheel@https://example.test/remote.whl",
-	}
-	if strings.Join(got, "|") != strings.Join(want, "|") {
-		t.Fatalf("declared dependencies = %#v, want %#v", got, want)
 	}
 }
 
-func TestPythonProjectInfoReadsRequirementsTxtOnlyProject(t *testing.T) {
+func TestPythonProjectInfoReadsUvProject(t *testing.T) {
 	server := newPythonProject(t, map[string]string{
-		"requirements.txt": "flask==3.1.2\n",
-		"app.py":           "import flask\n",
+		"pyproject.toml": "[project]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"flask==3.1.2\"]\n",
+		"app.py":         "import flask\n",
 	})
 	response, err := server.Execute(t.Context(), &codev1.CodeRequest{
 		Operation: &codev1.CodeRequest_GetProjectInfo{GetProjectInfo: &codev1.GetProjectInfoRequest{}},
@@ -84,28 +77,7 @@ func TestPythonProjectInfoReadsRequirementsTxtOnlyProject(t *testing.T) {
 	}
 	dependencies := response.GetGetProjectInfo().GetDependencies()
 	if response.GetFailure() != nil || len(dependencies) != 1 || dependencies[0].GetName() != "flask" || dependencies[0].GetVersion() != "==3.1.2" {
-		t.Fatalf("requirements.txt project info = %+v failure=%+v", response.GetGetProjectInfo(), response.GetFailure())
-	}
-}
-
-func TestPythonProjectInfoReturnsTypedPartialFailureForMissingRequirementInclude(t *testing.T) {
-	server := newPythonProject(t, map[string]string{
-		"requirements.in": "requests==2.32.5\n-r requirements/missing.txt\n",
-		"app.py":          "import requests\n",
-	})
-	response, err := server.Execute(t.Context(), &codev1.CodeRequest{
-		Operation: &codev1.CodeRequest_GetProjectInfo{GetProjectInfo: &codev1.GetProjectInfoRequest{}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	info := response.GetGetProjectInfo()
-	if info == nil || len(info.GetDependencies()) != 1 || info.GetDependencies()[0].GetName() != "requests" {
-		t.Fatalf("partial project evidence = %+v", info)
-	}
-	if response.GetFailure().GetCode() != basev1.FailureCode_FAILURE_CODE_VALIDATION_FAILED ||
-		!strings.Contains(response.GetFailure().GetMessage(), "requirements/missing.txt") {
-		t.Fatalf("typed requirement failure = %+v", response.GetFailure())
+		t.Fatalf("uv project info = %+v failure=%+v", response.GetGetProjectInfo(), response.GetFailure())
 	}
 }
 
