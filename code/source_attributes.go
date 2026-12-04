@@ -15,30 +15,6 @@ import (
 
 const sourceAttributesClassifierVersion = "codefly-source-attributes/v1"
 
-// IsSemanticDataFile identifies files outside executable source inspection by
-// format, never by directory or SourceRole. Unknown formats remain candidates:
-// a docs/config directory, for example, can contain executable source. Callers
-// must inspect supported source formats before applying this classification.
-// Binary artifacts are outside source coverage; this does not inspect them.
-func IsSemanticDataFile(name string) bool {
-	language, _ := sourceLanguageForPath(name)
-	switch language {
-	case basev1.SourceLanguage_SOURCE_LANGUAGE_JSON,
-		basev1.SourceLanguage_SOURCE_LANGUAGE_YAML,
-		basev1.SourceLanguage_SOURCE_LANGUAGE_TOML:
-		return true
-	}
-	switch strings.ToLower(path.Ext(name)) {
-	case ".md", ".rst", ".proto", ".env":
-		return true
-	}
-	// Do not use knownSourceConfigName here: executable configuration and
-	// unknown .env.* formats must not be exempted by a naming convention.
-	return knownBinarySourceExtension(name) || sourceNameIn(strings.ToLower(path.Base(name)),
-		"go.mod", "go.sum", "cargo.lock", "poetry.lock", "yarn.lock", "requirements.txt",
-		".env", ".git", ".gitignore", ".gitattributes", ".gitmodules", ".dockerignore", ".editorconfig", "license", "notice")
-}
-
 func classifySourceAttributes(name string, kind basev1.SourceEntryKind, body []byte, bodyKnown bool) *basev1.SourceFileAttributes {
 	language, languageReason := sourceLanguageForPath(name)
 	contentKind, contentReason := sourceContentKind(name, kind, body, bodyKnown, language)

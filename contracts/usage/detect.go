@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/codefly-dev/core/code"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 )
 
@@ -170,29 +171,93 @@ func (contract *Contract) Detect(index *basev1.SemanticIndex) []Finding {
 
 // Unread reports the places Detect could not look in this index for this
 // contract, one sentence each, so that finding nothing is never mistaken for
-// there being nothing. It is empty when every call site the contract's
-// clauses could match was projected.
+// there being nothing. It is empty when every place one of the contract's
+// detect clauses could match was read.
 //
-// An index whose analyzer did not project the calls outside functions and
-// methods (SemanticIndex.file_calls_projected) leaves module and package
-// initializers unread. That matters only to a contract with a forbid-call
-// clause for a language the index holds, and is reported only then.
+// A place is a gap only for a contract that could have matched in it:
+//
+//   - A file the analyzer could not read (SemanticIndex.issues) is a gap when
+//     it holds code in a language one of the contract's clauses names, judged
+//     by its name (code.SourceLanguages). A file without code — data, text,
+//     documents, fixtures, binaries — is never one, and neither is source in
+//     a language no clause names. A file whose name does not say what it
+//     holds may be a script in any language, so it is a gap for every
+//     contract that detects anything.
+//   - An index that is not complete and names no file it missed is a gap
+//     when the languages it found include one a clause names, or when it
+//     found none, so cannot say.
+//   - An index whose analyzer did not project the calls outside functions
+//     and methods (SemanticIndex.file_calls_projected) leaves module and
+//     package initializers unread, which matters only to a forbid-call clause
+//     for a language the index holds.
+//
+// When any of the first two is reported, the index's state comes first.
 func (contract *Contract) Unread(index *basev1.SemanticIndex) []string {
-	if contract == nil || index == nil || index.GetFileCallsProjected() {
+	if contract == nil || index == nil {
 		return nil
 	}
-	languages := map[string]bool{}
-	for _, file := range index.GetFiles() {
-		languages[file.GetLanguage()] = true
-	}
+	targets := map[string]bool{}
 	for i := range contract.Rules {
 		for _, clause := range contract.Rules[i].Detect {
-			if len(clause.ForbidCall) > 0 && languages[clause.Language] {
-				return []string{"calls outside functions and methods (module top-level statements, package-level initializers, class bodies) were not read: the plugin's analyzer does not project them"}
+			targets[clause.Language] = true
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	found := map[string]bool{}
+	for _, file := range index.GetFiles() {
+		found[file.GetLanguage()] = true
+	}
+	for _, language := range index.GetLanguages() {
+		found[language] = true
+	}
+	var unread []string
+	for _, issue := range index.GetIssues() {
+		if couldMatchIn(issue.GetPath(), targets) {
+			unread = append(unread, issue.GetPath()+": "+issue.GetMessage())
+		}
+	}
+	if state := index.GetState(); state != basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_COMPLETE {
+		unknown := len(index.GetIssues()) == 0 && (len(found) == 0 || anyOf(found, targets))
+		if len(unread) > 0 || unknown {
+			unread = append([]string{"the semantic index is " + state.String()}, unread...)
+		}
+	}
+	if !index.GetFileCallsProjected() {
+		for i := range contract.Rules {
+			for _, clause := range contract.Rules[i].Detect {
+				if len(clause.ForbidCall) > 0 && found[clause.Language] {
+					return append(unread, "calls outside functions and methods (module top-level statements, package-level initializers, class bodies) were not read: the plugin's analyzer does not project them")
+				}
 			}
 		}
 	}
-	return nil
+	return unread
+}
+
+// couldMatchIn is whether a clause for one of the target languages could
+// have matched in the file at path.
+func couldMatchIn(path string, targets map[string]bool) bool {
+	languages, known := code.SourceLanguages(path)
+	if !known {
+		return true
+	}
+	for _, language := range languages {
+		if targets[language] {
+			return true
+		}
+	}
+	return false
+}
+
+func anyOf(found, targets map[string]bool) bool {
+	for language := range found {
+		if targets[language] {
+			return true
+		}
+	}
+	return false
 }
 
 // separators are what joins the parts of a package or module path, in the

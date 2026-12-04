@@ -131,17 +131,34 @@ projection a language agent already produces (`Code.GetSemanticIndex`) — so it
 parses no language and reads no file. A `Finding` names the rule, the
 forbidden symbol, the file and, for a call, the line.
 
-The semantic analyzer reports a complete empty index when a source-root scan
-finds only data or no files. Core classifies data by format (for example YAML,
-JSON, TOML, plain Markdown, protobuf schemas and dotenv files), exact metadata
-filenames, and registered binary artifacts; it does not inspect binary code.
-Directory roles never exempt source. Executable configuration is still parsed.
-An unknown or unsupported source format produces an `unsupported_source` issue
-with its path, including in a mixed-language tree: a Go file cannot hide an
-uninspected Ruby file. Unsupported-only trees remain `NOT_ATTEMPTED`; partial
-coverage is `DEGRADED`. SQL, shell and embedded-code formats without an analyzer
-are not classified as data. Consumers must preserve these coverage gaps rather
-than treating an empty findings list as a clean check.
+Coverage is decided by language, never by directory and never by a list of
+data formats. `code.SourceLanguages(path)` names the programming languages a
+file holds code in, from its extension or a well-known name (`Makefile`,
+`Dockerfile`); every other file — text, data, documents, fixtures, binaries
+(`.txt`, `.golden`, `.jsonl`, `.xlsx`, `.docx`, `py.typed`, `.env.example`, …)
+— holds no code a rule could match in, so a new data format needs no change. A
+Python stub (`.pyi`) only declares types and never runs, so it is not source
+either. A file without an extension and without a well-known name is
+classified by its first line: a `#!` interpreter makes it a script in that
+language (parsed when an analyzer exists for it), anything else is not source.
+
+The semantic analyzer reports an `unsupported_source` issue for code it has no
+analyzer for (Ruby, SQL, shell, a Dockerfile, MDX), with its path, including in
+a mixed-language tree: a Go file cannot hide an uninspected Ruby file. A tree
+with no code, or only data beside the code it parsed, is `COMPLETE`.
+Unsupported-only trees remain `NOT_ATTEMPTED`; partial coverage is `DEGRADED`.
+
+Whether a missed file matters depends on the contract, so the gap is decided
+by `contract.Unread(index)`, not by the index's state: a file the analyzer
+could not read (unsupported, too large, unreadable, unparsable) is a gap only
+when it holds code in a language one of the contract's detect clauses names,
+or when its name does not say what it holds. A Go file that failed to parse is
+a gap for a contract with a `go` clause; a SQL migration is a gap only for a
+contract with a `sql` clause; a `.txt` fixture is never one. Because the
+decision is by path, an index built before this classification, which still
+lists data files as issues, is read the same way. Consumers report every gap
+`Unread` returns and must not treat an empty findings list as a clean check
+while there is one.
 The existing `code.SkipInspectionDir` policy still excludes dependency, build
 output and dot-directory trees. A complete index describes that inspection
 scope, not an audit of excluded directories or compiled artifacts.

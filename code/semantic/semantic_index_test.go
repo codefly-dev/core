@@ -272,7 +272,7 @@ func TestSemanticIndexDistinguishesEmptyAndUninspectedSource(t *testing.T) {
 	}
 }
 
-func TestSemanticIndexDoesNotFollowOrExemptSymlinkEntries(t *testing.T) {
+func TestSemanticIndexDoesNotFollowSymlinkEntries(t *testing.T) {
 	for _, name := range []string{"README.md", "api.proto", "linked.go", "directory", "missing.env"} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -297,7 +297,13 @@ func TestSemanticIndexDoesNotFollowOrExemptSymlinkEntries(t *testing.T) {
 				t.Fatal(err)
 			}
 			index := response.GetGetSemanticIndex()
-			if response.GetFailure() != nil || index.GetState() != basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_DEGRADED || len(index.GetIssues()) != 1 || index.GetIssues()[0].GetCode() != "unsupported_source" || index.GetIssues()[0].GetPath() != name {
+			// A link named as source, or named as nothing in particular, may
+			// be source and was not followed; one named as data is not.
+			if _, data := map[string]bool{"README.md": true, "api.proto": true, "missing.env": true}[name]; data {
+				if response.GetFailure() != nil || index.GetState() != basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_COMPLETE || len(index.GetIssues()) != 0 {
+					t.Fatalf("a link named as data is no coverage gap: %v; failure: %v", index, response.GetFailure())
+				}
+			} else if response.GetFailure() != nil || index.GetState() != basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_DEGRADED || len(index.GetIssues()) != 1 || index.GetIssues()[0].GetCode() != "unsupported_source" || index.GetIssues()[0].GetPath() != name {
 				t.Fatalf("uninspected symlink: %v; failure: %v", index, response.GetFailure())
 			}
 			if len(index.GetFiles()) != 1 || index.GetFiles()[0].GetPath() != "main.go" || len(index.GetSymbols()) != 0 {

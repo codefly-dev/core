@@ -117,15 +117,22 @@ func (a *Analyzer) SemanticIndex(ctx context.Context, sourceDir string, fs code.
 			return err
 		}
 		relative = filepath.ToSlash(relative)
+		// Only a file holding code in some programming language can hide
+		// what a rule looks for, so only such a file is a coverage gap when
+		// it goes unread. Data, documents, fixtures and binaries are not.
+		languages, known := code.SourceLanguages(relative)
 		if !entry.Type().IsRegular() {
-			index.Issues = append(index.Issues, semanticIssue("unsupported_source", relative, "non-regular source entry was not inspected"))
+			if len(languages) > 0 || !known {
+				index.Issues = append(index.Issues, semanticIssue("unsupported_source", relative, "non-regular source entry was not inspected"))
+			}
 			return nil
 		}
 		definition, ok := semanticLanguageForExtension(strings.ToLower(filepath.Ext(entry.Name())))
-		if !ok {
-			if !code.IsSemanticDataFile(relative) {
-				index.Issues = append(index.Issues, semanticIssue("unsupported_source", relative, "file format has no semantic analyzer and is not classified as data"))
-			}
+		if !ok && len(languages) > 0 {
+			index.Issues = append(index.Issues, semanticIssue("unsupported_source", relative, fmt.Sprintf("%s source has no semantic analyzer", strings.Join(languages, "/"))))
+			return nil
+		}
+		if !ok && known {
 			return nil
 		}
 		info, err := fs.Stat(filename)
@@ -133,6 +140,8 @@ func (a *Analyzer) SemanticIndex(ctx context.Context, sourceDir string, fs code.
 			return err
 		}
 		if info.Size() > code.MaxSourceFileSize {
+			// A file whose name does not say what it is is counted too:
+			// unread, it may still be a script.
 			index.Issues = append(index.Issues, semanticIssue("file_too_large", relative, fmt.Sprintf("source file exceeds %d-byte semantic inspection limit", code.MaxSourceFileSize)))
 			return nil
 		}
@@ -140,6 +149,18 @@ func (a *Analyzer) SemanticIndex(ctx context.Context, sourceDir string, fs code.
 		if err != nil {
 			index.Issues = append(index.Issues, semanticIssue("read_failed", relative, err.Error()))
 			return nil
+		}
+		if !ok {
+			// A file whose name does not say what it is: a #! line makes
+			// it a script, and anything else is not source.
+			language, script := code.ScriptLanguage(body)
+			if !script {
+				return nil
+			}
+			if definition, ok = semanticLanguageByName(language); !ok {
+				index.Issues = append(index.Issues, semanticIssue("unsupported_source", relative, fmt.Sprintf("%s script has no semantic analyzer", language)))
+				return nil
+			}
 		}
 		file, symbols, err := projectSemanticFile(ctx, definition, relative, body)
 		if file != nil {
@@ -207,6 +228,17 @@ func onlyUnsupportedSource(issues []*basev1.SemanticIssue) bool {
 func semanticLanguageForExtension(extension string) (semanticLanguage, bool) {
 	for _, definition := range semanticLanguages {
 		if _, ok := definition.extensions[extension]; ok {
+			return definition, true
+		}
+	}
+	return semanticLanguage{}, false
+}
+
+// semanticLanguageByName picks the analyzer for a script's language; for a
+// language with several grammars, the first (the plain one, never TSX).
+func semanticLanguageByName(name string) (semanticLanguage, bool) {
+	for _, definition := range semanticLanguages {
+		if definition.name == name {
 			return definition, true
 		}
 	}
