@@ -58,23 +58,26 @@ class CalculatorTests:
 	}
 }
 
-// TestRunPythonTestsStructuredMaterializesDeclaredRequirements is the real
+// TestRunPythonTestsStructuredMaterializesDeclaredDependencies is the real
 // default-adapter proof: the test imports a separately packaged dependency
-// that exists only through requirements.txt. The runner must ask uv to build
-// that declared environment; ambient Python and a pytest-only overlay cannot
-// make this pass.
-func TestRunPythonTestsStructuredMaterializesDeclaredRequirements(t *testing.T) {
+// that exists only through the project's pyproject.toml. The runner must ask
+// uv to build that declared environment; ambient Python and a pytest-only
+// overlay cannot make this pass.
+func TestRunPythonTestsStructuredMaterializesDeclaredDependencies(t *testing.T) {
 	if _, err := exec.LookPath("uv"); err != nil {
 		t.Fatalf("uv is required for the production Python runner: %v", err)
 	}
 	root := t.TempDir()
-	dependencyDir := filepath.Join(root, "supportdep")
-	if err := os.MkdirAll(dependencyDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	// The dependency is a separate local distribution outside the checkout,
+	// referenced by URL the way a uv project declares one.
+	dependencyDir := t.TempDir()
 	write := func(path, content string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(root, path), []byte(content), 0o644); err != nil {
+		target := filepath.Join(root, path)
+		if rel, ok := strings.CutPrefix(path, "supportdep/"); ok {
+			target = filepath.Join(dependencyDir, rel)
+		}
+		if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -89,12 +92,23 @@ version = "0.0.1"
 [tool.setuptools]
 py-modules = ["declared_probe_dependency"]
 `)
-	write("supportdep/declared_probe_dependency.py", "VALUE = 'from-declared-requirements'\n")
-	write("requirements.txt", "./supportdep\n")
+	write("supportdep/declared_probe_dependency.py", "VALUE = 'from-declared-dependencies'\n")
+	write("pyproject.toml", `[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "codefly-declared-probe-project"
+version = "0.0.1"
+dependencies = ["codefly-declared-probe-dependency @ file://`+filepath.ToSlash(dependencyDir)+`"]
+
+[tool.setuptools]
+py-modules = []
+`)
 	write("test_declared_dependency.py", `import declared_probe_dependency
 
 def test_dependency_was_materialized_from_project_declaration():
-    assert declared_probe_dependency.VALUE == "from-declared-requirements"
+    assert declared_probe_dependency.VALUE == "from-declared-dependencies"
 `)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -333,7 +347,7 @@ func TestSnapshotSourceTree(t *testing.T) {
 		}
 	}
 	write("pkg/module.py", "VALUE = 1\n")
-	write("requirements.txt", "./dep\n")
+	write("pyproject.toml", "[project]\nname = \"pkg\"\n")
 	write("uv.lock", "version = 1\n")
 	// .git must be preserved: build backends like setuptools_scm read it at
 	// build time to derive a dynamic version. Excluding it would fail the run.
@@ -357,7 +371,7 @@ func TestSnapshotSourceTree(t *testing.T) {
 		_, err := os.Lstat(filepath.Join(dst, p))
 		return err == nil
 	}
-	for _, p := range []string{"pkg/module.py", "requirements.txt", "uv.lock", ".git/config"} {
+	for _, p := range []string{"pkg/module.py", "pyproject.toml", "uv.lock", ".git/config"} {
 		if !present(p) {
 			t.Errorf("snapshot missing source file %s", p)
 		}

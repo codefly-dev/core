@@ -65,14 +65,13 @@ func TestSpecFromFormulaRequiresTypedDjangoCaseOutput(t *testing.T) {
 
 func TestBuildUvArgs_ProvisioningIsData(t *testing.T) {
 	// The SWE-bench per-instance provisioning (python pin, editable install,
-	// requirement files, extra deps) flows as DATA into uv flags — this is what
+	// extra deps) flows as DATA into uv flags — this is what
 	// the brain used to hardcode. The builder injects exactly what it's given.
 	got := strings.Join(BuildUvArgs(TestFormulaSpec{
 		NoProject:        true,
 		Python:           "3.9",
 		ExcludeNewer:     "2022-07-27T14:44:33Z",
 		Editable:         true,
-		Requirements:     []string{"requirements/tests.txt"},
 		With:             []string{"tox<4", "setuptools"},
 		DependencyGroups: []string{"dev"},
 		Extras:           []string{"test"},
@@ -81,7 +80,7 @@ func TestBuildUvArgs_ProvisioningIsData(t *testing.T) {
 		Output:           OutputJUnitXML,
 	}, "/tmp/j.xml"), " ")
 	want := "run --no-project --python 3.9 --managed-python --exclude-newer 2022-07-27T14:44:33Z --with-editable . " +
-		"--with-requirements requirements/tests.txt --with tox<4 --with setuptools " +
+		"--with tox<4 --with setuptools " +
 		"--group dev --extra test " +
 		"pytest --junitxml=/tmp/j.xml tests/test_x.py::test_y"
 	if got != want {
@@ -103,7 +102,6 @@ func TestSpecFromFormula_ProvisioningMapToUv(t *testing.T) {
 			"python":            "3.9",
 			"editable":          "true",
 			"with":              "tox<4, setuptools",
-			"requirements":      "requirements/tests.txt",
 			"dependency_groups": "dev",
 			"extras":            "test",
 		},
@@ -111,7 +109,7 @@ func TestSpecFromFormula_ProvisioningMapToUv(t *testing.T) {
 	)
 	got := strings.Join(BuildUvArgs(spec, "/tmp/j.xml"), " ")
 	want := "run --no-project --python 3.9 --managed-python --with-editable . " +
-		"--with-requirements requirements/tests.txt --with tox<4 --with setuptools " +
+		"--with tox<4 --with setuptools " +
 		"--with pytest --group dev --extra test " +
 		"pytest --junitxml=/tmp/j.xml tests/test_x.py::test_y"
 	if got != want {

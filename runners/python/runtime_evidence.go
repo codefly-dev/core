@@ -102,7 +102,6 @@ func RuntimeEvidenceForFormula(sourceDir string, cmd []string, output string, en
     test.provisioning.exclude_newer: SET an RFC3339 dependency publication cutoff; UNSET restores project derivation
     test.provisioning.editable: SET true to install the code-unit root editable; false deliberately omits that source install; UNSET restores project derivation
     test.provisioning.no_project: SET true or false; UNSET restores project derivation
-    test.provisioning.requirements: SET or APPEND code-unit-relative requirement FILE paths (for example "requirements/test.txt"), never package specs
     test.provisioning.with: SET or APPEND Python package requirement SPECS (for example "pytest" or "Werkzeug<3"), never paths or placeholders
     test.provisioning.dependency_groups: SET or APPEND project-declared dependency group names
     test.provisioning.extras: SET or APPEND project-declared extra names
@@ -155,8 +154,6 @@ func detectProjectEnvironmentManager(sourceDir string) string {
 		return "pipenv"
 	case strings.TrimSpace(pyproject) != "":
 		return "pyproject"
-	case len(requirementSourcePaths(sourceDir)) > 0:
-		return "requirements"
 	case sourceFileExists(sourceDir, "setup.py") || sourceFileExists(sourceDir, "setup.cfg"):
 		return "setuptools"
 	default:
@@ -179,9 +176,6 @@ func detectRuntimeSources(sourceDir string) []runtimeSource {
 	}
 	for _, rel := range []string{".python-version", "pyproject.toml", "setup.cfg", "setup.py", "Pipfile", "poetry.lock", "uv.lock"} {
 		add("python project/environment declaration", rel)
-	}
-	for _, rel := range requirementSourcePaths(sourceDir) {
-		sources = append(sources, runtimeSource{Kind: "python dependency declaration", Path: rel})
 	}
 	sort.SliceStable(sources, func(i, j int) bool {
 		if sources[i].Kind != sources[j].Kind {
@@ -210,26 +204,6 @@ func workflowSourcePaths(sourceDir string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func requirementSourcePaths(sourceDir string) []string {
-	var out []string
-	for _, pattern := range []string{
-		filepath.Join(sourceDir, "requirements*.txt"),
-		filepath.Join(sourceDir, "requirements", "*.txt"),
-		filepath.Join(sourceDir, "constraints*.txt"),
-	} {
-		matches, _ := filepath.Glob(pattern)
-		for _, match := range matches {
-			if info, err := os.Stat(match); err == nil && !info.IsDir() {
-				if rel, err := filepath.Rel(sourceDir, match); err == nil {
-					out = append(out, filepath.ToSlash(rel))
-				}
-			}
-		}
-	}
-	sort.Strings(out)
-	return compactStrings(out)
 }
 
 func dedupeRuntimeSources(in []runtimeSource) []runtimeSource {

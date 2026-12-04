@@ -2509,7 +2509,7 @@ func (x *TestRequest) GetFailFast() bool {
 // LANGUAGE-AGNOSTIC. It names no framework and no toolchain: command is generic
 // argv, output is a generic format, and provisioning is an opaque key→value bag
 // that the LANGUAGE PLUGIN interprets (the python/uv plugin reads "python",
-// "editable", "with", "requirements"; a go plugin reads what it needs; unknown
+// "editable", "with"; a go plugin reads what it needs; unknown
 // keys are ignored). The command is captured from the project's own declarations
 // (tox/CI/Makefile/README); the provisioning is the per-instance environment the
 // brain used to hardcode. No uv, no pytest, no django — anywhere in this message.
@@ -2526,7 +2526,7 @@ type TestFormula struct {
 	// Provisioning hints the language plugin interprets — opaque to this layer so
 	// the formula stays language-agnostic. Multi-valued entries are comma-joined.
 	// The python/uv plugin understands: python=<v>, editable=true,
-	// with=<spec,spec>, requirements=<file,file>, no_project=true.
+	// with=<spec,spec>, no_project=true. pip requirements files are refused.
 	Provisioning  map[string]string `protobuf:"bytes,4,rep,name=provisioning,proto3" json:"provisioning,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

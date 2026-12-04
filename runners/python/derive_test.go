@@ -32,7 +32,6 @@ func TestDeriveFormula_ToxPytestWithProvisioning(t *testing.T) {
 	// codefly appends Filters).
 	writeFile(t, dir, "tox.ini", "[testenv]\ndeps = pytest\ncommands = pytest {posargs}\n")
 	writeFile(t, dir, "pyproject.toml", "[project]\nname = \"x\"\nrequires-python = \">=3.9\"\n")
-	writeFile(t, dir, "requirements/tests.txt", "pytest\n")
 
 	cmd, output, _, prov, ok := DeriveFormula(dir)
 	if !ok {
@@ -54,37 +53,8 @@ func TestDeriveFormula_ToxPytestWithProvisioning(t *testing.T) {
 	if prov["editable"] != "true" || prov["no_project"] != "true" {
 		t.Fatalf("expected editable + no_project provisioning, got %v", prov)
 	}
-	if !strings.Contains(prov["requirements"], "requirements/tests.txt") {
-		t.Fatalf("requirements = %q, want requirements/tests.txt", prov["requirements"])
-	}
-}
-
-// TestDeriveRequirementFiles_SkipsMinVersionMatrix locks the second flask block:
-// a "-min" minimum-version pin matrix (click==8.0.0) must NOT be installed
-// alongside the canonical test deps (click==8.1.3) — that made uv resolution
-// unsatisfiable and blocked every test.
-func TestDeriveRequirementFiles_SkipsMinVersionMatrix(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "requirements"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, dir, "requirements/tests.txt", "click==8.1.3\npytest\n")
-	writeFile(t, dir, "requirements/tests-pallets-min.txt", "click==8.0.0\n")
-	writeFile(t, dir, "requirements/dev.txt", "click==8.1.3\n")
-	got := deriveRequirementFiles(dir)
-	has := func(s string) bool {
-		for _, g := range got {
-			if strings.Contains(g, s) {
-				return true
-			}
-		}
-		return false
-	}
-	if !has("tests.txt") {
-		t.Errorf("canonical tests.txt missing; got %v", got)
-	}
-	if has("-min") {
-		t.Errorf("minimum-version matrix must be skipped; got %v", got)
+	if _, ok := prov["requirements"]; ok {
+		t.Fatalf("derived provisioning must never name requirements files, got %v", prov)
 	}
 }
 

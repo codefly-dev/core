@@ -8,7 +8,7 @@ import (
 	"github.com/codefly-dev/core/resources"
 )
 
-// The persistent venv materializes requirements/build dependencies in a
+// The persistent venv materializes build dependencies in a
 // separate uv invocation before the no-isolation editable build. Putting both
 // in one argv allowed uv to prepare project metadata before setuptools/cython
 // had actually reached the venv.
@@ -17,14 +17,13 @@ func TestVenvInstallArgsMaterializeDependenciesBeforeEditableProject(t *testing.
 		NoBuildIsolation: true,
 		ExcludeNewer:     "2022-07-27T14:44:33Z",
 		With:             []string{"setuptools<60", "numpy>=1.19", "cython"},
-		Requirements:     []string{"build-requirements.txt"},
 		DependencyGroups: []string{"dev"},
 		Extras:           []string{"test", "testing"},
 		EditableTarget:   "/w",
 	}
 	buildRequirements := []string{"setuptools>=40", "wheel", "oldest-supported-numpy"}
 	dependencies := strings.Join(venvDependencyInstallArgs("/w/.mind-venv/bin/python", spec, buildRequirements), " ")
-	wantDependencies := "pip install --python /w/.mind-venv/bin/python --exclude-newer 2022-07-27T14:44:33Z pip setuptools -r build-requirements.txt setuptools>=40 wheel oldest-supported-numpy setuptools<60 numpy>=1.19 cython --group dev"
+	wantDependencies := "pip install --python /w/.mind-venv/bin/python --exclude-newer 2022-07-27T14:44:33Z pip setuptools setuptools>=40 wheel oldest-supported-numpy setuptools<60 numpy>=1.19 cython --group dev"
 	if dependencies != wantDependencies {
 		t.Fatalf("dependency install:\n got %q\nwant %q", dependencies, wantDependencies)
 	}
