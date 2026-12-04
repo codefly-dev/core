@@ -115,6 +115,56 @@ message SemanticFile {
   // are on that declaration's SemanticSymbol and are not repeated here.
   // Meaningful only when the index sets file_calls_projected.
   repeated SemanticUse calls = 6;
+  // import_bindings are the names the file's imports bind, one per binding,
+  // so a consumer can tell what a call's qualifier refers to: an alias, a
+  // name imported on its own, or a local value of the same name. Meaningful
+  // only when import_bindings_projected is set.
+  repeated SemanticImportBinding import_bindings = 7;
+  // import_bindings_projected reports that the analyzer read this file's
+  // import bindings into import_bindings. It separates "this file binds no
+  // import" from "this analyzer does not read bindings for this language",
+  // which an empty list alone cannot express: an index built before the field
+  // existed leaves it false, and so does a language without binding support.
+  bool import_bindings_projected = 8;
+}
+
+// SemanticImportBindingKind says how an import makes what it imports
+// reachable from the importing file.
+enum SemanticImportBindingKind {
+  // SEMANTIC_IMPORT_BINDING_KIND_UNSPECIFIED is never emitted.
+  SEMANTIC_IMPORT_BINDING_KIND_UNSPECIFIED = 0;
+  // SEMANTIC_IMPORT_BINDING_KIND_LOCAL binds the name in local, written by
+  // the file: an alias (Go `import pg "…"`, Python `import asyncpg as pg`) or
+  // the name the language binds by default (Python `import asyncpg` binds
+  // asyncpg).
+  SEMANTIC_IMPORT_BINDING_KIND_LOCAL = 1;
+  // SEMANTIC_IMPORT_BINDING_KIND_PACKAGE_NAME binds the imported package's
+  // own declared name, which the importing file does not state (a Go import
+  // without an alias). local is empty.
+  SEMANTIC_IMPORT_BINDING_KIND_PACKAGE_NAME = 2;
+  // SEMANTIC_IMPORT_BINDING_KIND_BLANK binds no name (Go `import _ "…"`).
+  SEMANTIC_IMPORT_BINDING_KIND_BLANK = 3;
+  // SEMANTIC_IMPORT_BINDING_KIND_UNQUALIFIED makes the imported members
+  // reachable by their own names, unqualified (Go `import . "…"`, Python
+  // `from X import *`). local is empty.
+  SEMANTIC_IMPORT_BINDING_KIND_UNQUALIFIED = 4;
+}
+
+// SemanticImportBinding is one name an import binds in a file, unresolved
+// beyond what the import statement itself says.
+message SemanticImportBinding {
+  // kind says how the import is reachable, and so whether local is set.
+  SemanticImportBindingKind kind = 1;
+  // local is the name the file writes to reach the import. Set only for
+  // SEMANTIC_IMPORT_BINDING_KIND_LOCAL.
+  string local = 2;
+  // path is the imported package or module, spelled as in
+  // SemanticFile.imports. For Python `import a.b`, which binds a, it is a.
+  string path = 3;
+  // member is the one name imported from path, for an import of a single
+  // name (Python `from X import f as g`: path X, member f, local g). Empty
+  // when the binding is the package or module itself.
+  string member = 4;
 }
 
 // SemanticSymbol is a declaration projected by the owning Codefly analyzer.

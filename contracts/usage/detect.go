@@ -46,23 +46,31 @@ type Finding struct {
 //
 //   - An import matches when a file imports the forbidden package or module,
 //     or anything beneath it.
-//   - A call matches when the file imports what owns the function and calls
-//     it the way that import is ordinarily named: pgxpool.New for
-//     github.com/jackc/pgx/v5/pgxpool.New, psycopg.connect for
-//     psycopg.connect.
+//   - A call matches when it resolves, through the file's import bindings
+//     (SemanticFile.import_bindings), to the forbidden function: pg.New with
+//     import pg "github.com/jackc/pgx/v5/pgxpool" is
+//     github.com/jackc/pgx/v5/pgxpool.New, and cp() with
+//     from asyncpg import create_pool as cp is asyncpg.create_pool. A Go
+//     import without an alias binds its package's own name, which the file
+//     does not state: the name the clause declares for it (Detect.Names), or
+//     else the path's last element (pgxpool, pgx for …/pgx/v5).
 //
-// A package whose path does not end in its name is matched by the name its
-// owner declares for it (Detect.Names).
+// A qualifier that no import binds is a local value, not the package, and is
+// not matched even when it is spelled like the package's name. A qualifier
+// two imports could bind is ambiguous and missed. An unqualified call reaches
+// an unqualified import (import . "…"; from X import *) only when the file has
+// one such import and does not declare the name itself. Missed, never guessed:
+// a finding that might be the consumer's own function would teach people to
+// stop reading findings. An owner that needs the module kept out entirely says
+// so with forbid-import, which has no such gap.
 //
-// What that leaves out, because the index records calls as written and does
-// not say what a name is bound to: a call through an import alias (import pg
-// "…/pgxpool"; import psycopg as pg), a call of a name imported on its own
-// (from psycopg import connect; import { connect }), and a call whose
-// qualifier another import of the same file is also ordinarily written as (a
-// consumer's own package named like the owner's). All are missed, never
-// guessed: a finding that might be the consumer's own function would teach
-// people to stop reading findings. An owner that needs the module kept out
-// entirely says so with forbid-import, which has neither gap.
+// A file whose analyzer did not project its bindings (an index built before
+// they existed, or a language the analyzer reads no bindings for) is matched
+// the way the bindings replaced: the file imports what owns the function and
+// calls it the way that import is ordinarily named, or the name the clause
+// declares; a call through an alias or of a name imported on its own is then
+// missed, and a qualifier another import of the file is also ordinarily
+// written as is ambiguous.
 //
 // A call is found wherever it sits: inside a function or method, or outside
 // every one of them, in a module's top-level statements or a package-level
@@ -89,6 +97,16 @@ func (contract *Contract) Detect(index *basev1.SemanticIndex) []Finding {
 	for _, file := range index.GetFiles() {
 		calls[file.GetPath()] = append(calls[file.GetPath()], file.GetCalls()...)
 	}
+	// What a file declares itself, so an unqualified call of one of its own
+	// functions is never taken for a member of an unqualified import.
+	declared := map[string]map[string]bool{}
+	for _, symbol := range index.GetSymbols() {
+		path := symbol.GetLocation().GetPath()
+		if declared[path] == nil {
+			declared[path] = map[string]bool{}
+		}
+		declared[path][symbol.GetName()] = true
+	}
 	var findings []Finding
 	for _, rule := range contract.Rules {
 		if len(rule.Detect) == 0 {
@@ -108,33 +126,21 @@ func (contract *Contract) Detect(index *basev1.SemanticIndex) []Finding {
 					findings = append(findings, found)
 				}
 			}
+			var resolve func(call string) string
+			if file.GetImportBindingsProjected() {
+				resolve = resolver(file, clause.Names, declared[file.GetPath()])
+			}
 			for _, forbidden := range clause.ForbidCall {
-				owner, function := splitCall(forbidden)
-				if !reaches(file, owner) {
-					continue
-				}
-				written := spellings(owner, function)
-				if name := clause.Names[owner]; name != "" {
-					// The owner said what its package is called: that is the
-					// spelling, and the path's last element is not.
-					written = map[string]bool{name + "." + function: true}
-				}
-				// Another import of the file that is ordinarily written the
-				// same way makes the call ambiguous: postgres.NewStore may be
-				// the consumer's own package named postgres. Ambiguous is
-				// missed, like an alias, never reported.
-				for _, imported := range file.GetImports() {
-					if imported == owner {
-						continue
-					}
-					for spelling := range spellings(imported, function) {
-						delete(written, spelling)
-					}
+				var matches func(call string) bool
+				if resolve != nil {
+					matches = func(call string) bool { return resolve(call) == forbidden }
+				} else {
+					matches = guessed(file, clause.Names, forbidden)
 				}
 				seen := map[[2]int32]bool{}
 				for _, call := range calls[file.GetPath()] {
 					at := [2]int32{call.GetLocation().GetStartLine(), call.GetLocation().GetStartColumn()}
-					if !written[call.GetName()] || seen[at] {
+					if seen[at] || !matches(call.GetName()) {
 						continue
 					}
 					seen[at] = true
@@ -242,6 +248,107 @@ var (
 	versionSuffix = regexp.MustCompile(`\.v[0-9]+$`)
 )
 
+// guessed matches a call the way an index without import bindings allows:
+// the file imports what owns the function, and the call is written the way
+// that import is ordinarily named, or the name the clause declares for it.
+// A spelling another import of the file shares is ambiguous and missed.
+func guessed(file *basev1.SemanticFile, names map[string]string, forbidden string) func(call string) bool {
+	owner, function := splitCall(forbidden)
+	if !reaches(file, owner) {
+		return func(string) bool { return false }
+	}
+	written := spellings(owner, function)
+	if name := names[owner]; name != "" {
+		// The owner said what its package is called: that is the
+		// spelling, and the path's last element is not.
+		written = map[string]bool{name + "." + function: true}
+	}
+	// Another import of the file that is ordinarily written the same way
+	// makes the call ambiguous: postgres.NewStore may be the consumer's own
+	// package named postgres. Ambiguous is missed, never reported.
+	for _, imported := range file.GetImports() {
+		if imported == owner {
+			continue
+		}
+		for spelling := range spellings(imported, function) {
+			delete(written, spelling)
+		}
+	}
+	return func(call string) bool { return written[call] }
+}
+
+// resolver turns a call as written into what it calls, through the file's
+// import bindings: pg.New, with pg bound to github.com/jackc/pgx/v5/pgxpool,
+// is github.com/jackc/pgx/v5/pgxpool.New; cp(), with cp bound to member
+// create_pool of asyncpg, is asyncpg.create_pool. It returns "" for a call it
+// cannot attribute to exactly one import: a qualifier no import binds is a
+// local value (a variable named like the package is not the package), and a
+// qualifier two imports could bind is ambiguous. Neither is ever guessed.
+//
+// A Go import without an alias binds its package's declared name, which the
+// file does not state; it is the name the clause declares for the path
+// (names), or else the path's ordinary name.
+func resolver(file *basev1.SemanticFile, names map[string]string, declared map[string]bool) func(call string) string {
+	explicit := map[string]map[string]bool{}
+	implicit := map[string]map[string]bool{}
+	var unqualified []string
+	bind := func(into map[string]map[string]bool, name, target string) {
+		if into[name] == nil {
+			into[name] = map[string]bool{}
+		}
+		into[name][target] = true
+	}
+	for _, binding := range file.GetImportBindings() {
+		target := binding.GetPath()
+		if member := binding.GetMember(); member != "" {
+			target += "." + member
+		}
+		switch binding.GetKind() {
+		case basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_LOCAL:
+			bind(explicit, binding.GetLocal(), target)
+		case basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_PACKAGE_NAME:
+			name := names[binding.GetPath()]
+			if name == "" {
+				name, _ = packageName(binding.GetPath())
+			}
+			if name != "" {
+				bind(implicit, name, target)
+			}
+		case basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_UNQUALIFIED:
+			unqualified = append(unqualified, target)
+		}
+	}
+	only := func(targets map[string]bool) string {
+		if len(targets) != 1 {
+			return ""
+		}
+		for target := range targets {
+			return target
+		}
+		return ""
+	}
+	return func(call string) string {
+		head, rest, qualified := strings.Cut(call, ".")
+		target := only(explicit[head])
+		if target == "" && len(explicit[head]) == 0 {
+			target = only(implicit[head])
+		}
+		if target != "" {
+			if qualified {
+				return target + "." + rest
+			}
+			return target
+		}
+		// An unqualified call reaches an unqualified import's member only
+		// when that import is the file's one such and the file does not
+		// declare the name itself.
+		if !qualified && len(explicit[head]) == 0 && len(implicit[head]) == 0 && len(unqualified) == 1 && !declared[call] {
+			return unqualified[0] + "." + call
+		}
+		return ""
+	}
+}
+
 // spellings are the ways a call of owner's function is ordinarily written
 // when owner is imported without an alias: by the owner's last path element
 // (pgxpool.New), and by its whole dotted path (asyncpg.pool.create_pool).
@@ -250,6 +357,18 @@ func spellings(owner, function string) map[string]bool {
 	if !strings.Contains(owner, "/") {
 		out[owner+"."+function] = true
 	}
+	if name, ok := packageName(owner); ok {
+		out[name+"."+function] = true
+	}
+	return out
+}
+
+// packageName is the name a package or module is ordinarily written by when
+// imported without an alias: its last path element, without a major-version
+// element (…/pgx/v5 is pgx) or a gopkg.in version suffix (yaml.v3 is yaml).
+// A Go path element with a dot that is not a version (example.com/a.b) names
+// its package by convention only, and has no ordinary name.
+func packageName(owner string) (string, bool) {
 	parts := strings.Split(owner, "/")
 	local := parts[len(parts)-1]
 	if majorVersion.MatchString(local) && len(parts) > 1 {
@@ -257,14 +376,11 @@ func spellings(owner, function string) map[string]bool {
 	}
 	local = versionSuffix.ReplaceAllString(local, "")
 	if at := strings.LastIndex(local, "."); at >= 0 && strings.Contains(owner, "/") {
-		// A path element with a dot that is not a version (example.com/a.b)
-		// names its package by convention only; leave it to forbid-import.
-		return out
+		return "", false
 	} else if at >= 0 {
 		local = local[at+1:]
 	}
-	out[local+"."+function] = true
-	return out
+	return local, true
 }
 
 // exceptions compiles a rule's except-paths into one test. A glob is matched

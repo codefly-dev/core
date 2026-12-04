@@ -228,6 +228,7 @@ func projectSemanticFile(ctx context.Context, definition semanticLanguage, path 
 	defer tree.Close()
 	root := tree.RootNode()
 	file.Imports = semanticImports(definition.name, path, root, body)
+	file.ImportBindings, file.ImportBindingsProjected = semanticImportBindings(definition.name, path, root, body)
 	if root.HasError() {
 		return file, nil, fmt.Errorf("%s", treeSitterSyntaxDiagnostic(root))
 	}
@@ -706,6 +707,108 @@ func semanticImports(language, path string, root *sitter.Node, body []byte) []st
 	default:
 		return nil
 	}
+}
+
+// semanticImportBindings projects the names a file's imports bind, for the
+// languages whose import statements say it: an alias, a name imported on its
+// own, a blank or unqualified import. projected is false for every other
+// language, so an empty list is never mistaken for a file that binds nothing.
+func semanticImportBindings(language, path string, root *sitter.Node, body []byte) (bindings []*basev1.SemanticImportBinding, projected bool) {
+	switch language {
+	case "go":
+		parsed, err := parser.ParseFile(token.NewFileSet(), path, body, parser.ImportsOnly)
+		if err != nil {
+			return nil, false
+		}
+		for _, declaration := range parsed.Imports {
+			value, err := strconv.Unquote(declaration.Path.Value)
+			if err != nil {
+				continue
+			}
+			binding := &basev1.SemanticImportBinding{Kind: basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_PACKAGE_NAME, Path: value}
+			if declaration.Name != nil {
+				switch name := declaration.Name.Name; name {
+				case "_":
+					binding.Kind = basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_BLANK
+				case ".":
+					binding.Kind = basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_UNQUALIFIED
+				default:
+					binding.Kind, binding.Local = basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_LOCAL, name
+				}
+			}
+			bindings = append(bindings, binding)
+		}
+		return bindings, true
+	case "python":
+		return pythonImportBindings(root, body), true
+	default:
+		return nil, false
+	}
+}
+
+// pythonImportBindings reads Python's import statements wherever they sit.
+// A relative import (from . import x) binds a module of the consumer's own,
+// which SemanticFile.imports leaves out too, so it is left out here.
+func pythonImportBindings(root *sitter.Node, body []byte) []*basev1.SemanticImportBinding {
+	local := func(name, path, member string) *basev1.SemanticImportBinding {
+		return &basev1.SemanticImportBinding{Kind: basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_LOCAL, Local: name, Path: path, Member: member}
+	}
+	var bindings []*basev1.SemanticImportBinding
+	walkSyntax(root, func(node *sitter.Node) {
+		switch node.Kind() {
+		case "import_statement":
+			for _, imported := range fieldChildren(node, "name") {
+				switch imported.Kind() {
+				case "dotted_name":
+					// import a.b binds a, to the module a.
+					module := strings.TrimSpace(imported.Utf8Text(body))
+					head, _, _ := strings.Cut(module, ".")
+					bindings = append(bindings, local(head, head, ""))
+				case "aliased_import":
+					name, alias := imported.ChildByFieldName("name"), imported.ChildByFieldName("alias")
+					if name != nil && alias != nil {
+						bindings = append(bindings, local(strings.TrimSpace(alias.Utf8Text(body)), strings.TrimSpace(name.Utf8Text(body)), ""))
+					}
+				}
+			}
+		case "import_from_statement":
+			module := node.ChildByFieldName("module_name")
+			if module == nil || module.Kind() != "dotted_name" {
+				return
+			}
+			owner := strings.TrimSpace(module.Utf8Text(body))
+			for index := uint(0); index < node.NamedChildCount(); index++ {
+				if node.NamedChild(index).Kind() == "wildcard_import" {
+					bindings = append(bindings, &basev1.SemanticImportBinding{Kind: basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_UNQUALIFIED, Path: owner})
+				}
+			}
+			for _, imported := range fieldChildren(node, "name") {
+				switch imported.Kind() {
+				case "dotted_name":
+					member := strings.TrimSpace(imported.Utf8Text(body))
+					bindings = append(bindings, local(member, owner, member))
+				case "aliased_import":
+					name, alias := imported.ChildByFieldName("name"), imported.ChildByFieldName("alias")
+					if name != nil && alias != nil {
+						bindings = append(bindings, local(strings.TrimSpace(alias.Utf8Text(body)), owner, strings.TrimSpace(name.Utf8Text(body))))
+					}
+				}
+			}
+		}
+	})
+	return bindings
+}
+
+// fieldChildren is every child of node in the named field.
+func fieldChildren(node *sitter.Node, field string) []*sitter.Node {
+	cursor := node.Walk()
+	defer cursor.Close()
+	children := node.ChildrenByFieldName(field, cursor)
+	out := make([]*sitter.Node, len(children))
+	for index := range children {
+		out[index] = &children[index]
+	}
+	return out
 }
 
 func extractRustImports(root *sitter.Node, body []byte) []string {

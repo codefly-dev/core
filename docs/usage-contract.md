@@ -151,18 +151,34 @@ It reports what it can be sure of and nothing else:
 | Clause | Matches when |
 | --- | --- |
 | `forbid-import` | A file imports the package or module, or anything beneath it (`github.com/lib/pq/oid`, `psycopg.rows`, `sqlx::postgres`). |
-| `forbid-call` | The file imports what owns the function **and** calls it the way that import is ordinarily named: `pgxpool.New`, `pgx.Connect` for `…/pgx/v5`, `psycopg.connect`. |
+| `forbid-call` | The call resolves, through the file's import bindings, to the function: `pg.New` with `import pg "…/pgxpool"`, `pgxpool.New` with no alias, `cp(…)` with `from asyncpg import create_pool as cp`, `Open(…)` with `import . "database/sql"`. |
 
-The index records calls as written and does not say what a name is bound to.
-So three things are **missed, never guessed**: a call through an import alias
-(`import pg "…/pgxpool"`, `import psycopg as pg`); a call of a name imported on
-its own (`from psycopg import connect`, `import { connect }`); and a call whose
-qualifier another import of the same file is also ordinarily written as — a
-consumer's own package named `postgres` beside the owner's. A
-finding that might be the consumer's own function would teach people to stop
+The analyzer records what each import binds (`SemanticFile.import_bindings`):
+an alias or Python's default name, a name imported on its own, a Go import's
+own package name, a blank import, an unqualified one. A Go import without an
+alias binds the name its package declares, which the importing file does not
+state, so it is the name the clause gives the path (`names:`) or else the
+path's last element (`pgxpool`; `pgx` for `…/pgx/v5`).
+
+What is **missed, never guessed**: a qualifier no import binds — a local value
+of the consumer's spelled like the package, `postgres := …; postgres.Open()`
+beside `import pg "…/postgres"`, is the value and not the package; a qualifier
+two imports could bind; and an unqualified call when the file has more than one
+unqualified import (`import .`, `from X import *`) or declares the name itself.
+A finding that might be the consumer's own function would teach people to stop
 reading findings. An owner that needs a module kept out entirely says so with
-`forbid-import`, which has neither gap. Closing the gap properly means the
-index carrying import bindings.
+`forbid-import`, which has no such gap. Bindings are per file, not per scope: a
+Go local variable that shadows an unaliased import's package name is still
+read as the package.
+
+A file whose analyzer did not project bindings (`import_bindings_projected`
+false: an index built before the field existed, or a language other than Go
+and Python) is matched as before bindings existed: the file imports what owns
+the function and calls it the way that import is ordinarily named (or by
+`names:`). A call through an alias or of a name imported on its own is then
+missed, and a qualifier another import of the file is also ordinarily written
+as — a consumer's own package named `postgres` beside the owner's — is
+ambiguous and missed.
 
 A call is found wherever it sits: inside a function or method, or outside
 every one of them — a module's top-level statements, a package-level

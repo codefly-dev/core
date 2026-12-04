@@ -235,3 +235,106 @@ func TestUnreadSaysWhenInitializersWereNotProjected(t *testing.T) {
 		t.Fatal("nothing given, nothing unread")
 	}
 }
+
+// bindings writes the import bindings an analyzer that reads them projects:
+// "pg=github.com/jackc/pgx/v5/pgxpool" binds pg, "=database/sql" binds the
+// package's own name, "_=…" nothing, ".=…" its members unqualified, and
+// "cp=asyncpg:create_pool" the one member create_pool as cp.
+func bindings(file source, declared []string, written ...string) *basev1.SemanticIndex {
+	index := indexOf(file)
+	index.Files[0].ImportBindingsProjected = true
+	for _, spec := range written {
+		local, target, _ := strings.Cut(spec, "=")
+		path, member, _ := strings.Cut(target, ":")
+		binding := &basev1.SemanticImportBinding{Kind: basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_LOCAL, Local: local, Path: path, Member: member}
+		switch local {
+		case "":
+			binding.Kind = basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_PACKAGE_NAME
+		case "_":
+			binding.Kind, binding.Local = basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_BLANK, ""
+		case ".":
+			binding.Kind, binding.Local = basev1.SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_UNQUALIFIED, ""
+		}
+		index.Files[0].ImportBindings = append(index.Files[0].ImportBindings, binding)
+		index.Files[0].Imports = append(index.Files[0].Imports, path)
+	}
+	for _, name := range declared {
+		index.Symbols = append(index.Symbols, &basev1.SemanticSymbol{Name: name, Location: &basev1.SemanticLocation{Path: file.path}})
+	}
+	return index
+}
+
+// With the file's import bindings, a call is matched by what it calls, not by
+// how it is spelled: an alias is found, and a local value spelled like the
+// package is not the package.
+func TestACallResolvesThroughTheFilesImportBindings(t *testing.T) {
+	const pgxpool = "github.com/jackc/pgx/v5/pgxpool"
+	for name, c := range map[string]struct {
+		forbidden, language string
+		calls               []string
+		bindings            []string
+		declared            []string
+		names               map[string]string
+		found               bool
+	}{
+		"an unaliased go import":                 {forbidden: pgxpool + ".New", language: "go", calls: []string{"pgxpool.New"}, bindings: []string{"=" + pgxpool}, found: true},
+		"a go alias":                             {forbidden: pgxpool + ".New", language: "go", calls: []string{"pg.New"}, bindings: []string{"pg=" + pgxpool}, found: true},
+		"the ordinary name beside a go alias":    {forbidden: pgxpool + ".New", language: "go", calls: []string{"pgxpool.New"}, bindings: []string{"pg=" + pgxpool}},
+		"a go alias of another package":          {forbidden: pgxpool + ".New", language: "go", calls: []string{"pg.New"}, bindings: []string{"pg=example.com/own/pg", "=" + pgxpool}},
+		"a go dot import":                        {forbidden: "database/sql.Open", language: "go", calls: []string{"Open"}, bindings: []string{".=database/sql"}, found: true},
+		"a go dot import, the file's own Open":   {forbidden: "database/sql.Open", language: "go", calls: []string{"Open"}, bindings: []string{".=database/sql"}, declared: []string{"Open"}},
+		"two go dot imports":                     {forbidden: "database/sql.Open", language: "go", calls: []string{"Open"}, bindings: []string{".=database/sql", ".=example.com/own/db"}},
+		"a go blank import binds nothing":        {forbidden: "database/sql.Open", language: "go", calls: []string{"sql.Open", "Open"}, bindings: []string{"_=database/sql"}},
+		"two go imports of one ordinary name":    {forbidden: "database/sql.Open", language: "go", calls: []string{"sql.Open"}, bindings: []string{"=database/sql", "=example.com/own/sql"}},
+		"the owner's declared name":              {forbidden: "example.com/store/libs/go.NewFactory", language: "go", calls: []string{"store.NewFactory"}, bindings: []string{"=example.com/store/libs/go"}, names: map[string]string{"example.com/store/libs/go": "store"}, found: true},
+		"a method on a value":                    {forbidden: "database/sql.Open", language: "go", calls: []string{"s.sql.Open"}, bindings: []string{"=database/sql"}},
+		"a python module":                        {forbidden: "psycopg.connect", language: "python", calls: []string{"psycopg.connect"}, bindings: []string{"psycopg=psycopg"}, found: true},
+		"import X as Y":                          {forbidden: "asyncpg.create_pool", language: "python", calls: []string{"pg.create_pool"}, bindings: []string{"pg=asyncpg"}, found: true},
+		"from X import f as g":                   {forbidden: "asyncpg.create_pool", language: "python", calls: []string{"cp"}, bindings: []string{"cp=asyncpg:create_pool"}, found: true},
+		"from X import f":                        {forbidden: "psycopg.connect", language: "python", calls: []string{"connect"}, bindings: []string{"connect=psycopg:connect"}, found: true},
+		"from X import submodule":                {forbidden: "asyncpg.pool.create_pool", language: "python", calls: []string{"pool.create_pool"}, bindings: []string{"pool=asyncpg:pool"}, found: true},
+		"a dotted call through its parent":       {forbidden: "asyncpg.pool.create_pool", language: "python", calls: []string{"asyncpg.pool.create_pool"}, bindings: []string{"asyncpg=asyncpg"}, found: true},
+		"the module's name beside its alias":     {forbidden: "asyncpg.create_pool", language: "python", calls: []string{"asyncpg.create_pool"}, bindings: []string{"pg=asyncpg"}},
+		"from X import *":                        {forbidden: "psycopg.connect", language: "python", calls: []string{"connect"}, bindings: []string{".=psycopg"}, found: true},
+		"from X import *, the file's own def":    {forbidden: "psycopg.connect", language: "python", calls: []string{"connect"}, bindings: []string{".=psycopg"}, declared: []string{"connect"}},
+		"a name rebound to two modules":          {forbidden: "asyncpg.create_pool", language: "python", calls: []string{"pg.create_pool"}, bindings: []string{"pg=asyncpg", "pg=example.pg"}},
+		"another function of the bound member":   {forbidden: "asyncpg.create_pool", language: "python", calls: []string{"cp"}, bindings: []string{"cp=asyncpg:connect"}},
+		"an unbound bare call is the file's own": {forbidden: "psycopg.connect", language: "python", calls: []string{"connect"}, bindings: []string{"psycopg=psycopg"}},
+	} {
+		contract := &Contract{Schema: SchemaV1, Summary: "s", Rules: []Rule{{
+			ID: "X-Y-1", Title: "t", Severity: SeverityError, Since: "1.0.0", Rationale: "r", Do: "d",
+			Detect: []Detect{{Language: c.language, ForbidCall: []string{c.forbidden}, Names: c.names}},
+		}}}
+		if err := contract.Validate(); err != nil {
+			t.Fatalf("%s: the case's own contract is invalid: %v", name, err)
+		}
+		findings := contract.Detect(bindings(source{path: "a/file", language: c.language, calls: c.calls}, c.declared, c.bindings...))
+		if got := len(findings) > 0; got != c.found {
+			t.Errorf("%s: found %v, want %v (%+v)", name, got, c.found, findings)
+		}
+	}
+}
+
+// The false positive the bindings remove: a consumer imports the owner's
+// library under an alias and holds a local value named like the library's
+// package. postgres.Open is that value's method, not the library's function;
+// pg.Open is the library's. Without bindings the spelling was all there was
+// to go on, so the value was reported and the alias missed.
+func TestALocalValueSpelledLikeThePackageIsNotThePackage(t *testing.T) {
+	const library = "github.com/example/postgres"
+	contract := &Contract{Schema: SchemaV1, Summary: "s", Rules: []Rule{{
+		ID: "X-Y-1", Title: "t", Severity: SeverityError, Since: "1.0.0", Rationale: "r", Do: "d",
+		Detect: []Detect{{Language: "go", ForbidCall: []string{library + ".Open"}}},
+	}}}
+	file := source{path: "a.go", language: "go", imports: []string{library}, calls: []string{"postgres.Open", "pg.Open"}}
+	want := []Finding{call("X-Y-1", "go", library+".Open", "a.go", 11)}
+	if findings := contract.Detect(bindings(source{path: file.path, language: file.language, calls: file.calls}, nil, "pg="+library)); !reflect.DeepEqual(findings, want) {
+		t.Fatalf("with bindings: got %+v\nwant %+v", findings, want)
+	}
+	// The same source through an index without bindings is matched as it
+	// always was: by the spelling.
+	old := []Finding{call("X-Y-1", "go", library+".Open", "a.go", 10)}
+	if findings := contract.Detect(indexOf(file)); !reflect.DeepEqual(findings, old) {
+		t.Fatalf("without bindings: got %+v\nwant %+v", findings, old)
+	}
+}

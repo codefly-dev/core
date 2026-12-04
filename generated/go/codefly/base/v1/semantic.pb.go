@@ -248,6 +248,75 @@ func (SymbolPatchFailureReason) EnumDescriptor() ([]byte, []int) {
 	return file_codefly_base_v1_semantic_proto_rawDescGZIP(), []int{2}
 }
 
+// SemanticImportBindingKind says how an import makes what it imports
+// reachable from the importing file.
+type SemanticImportBindingKind int32
+
+const (
+	// SEMANTIC_IMPORT_BINDING_KIND_UNSPECIFIED is never emitted.
+	SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_UNSPECIFIED SemanticImportBindingKind = 0
+	// SEMANTIC_IMPORT_BINDING_KIND_LOCAL binds the name in local, written by
+	// the file: an alias (Go `import pg "…"`, Python `import asyncpg as pg`) or
+	// the name the language binds by default (Python `import asyncpg` binds
+	// asyncpg).
+	SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_LOCAL SemanticImportBindingKind = 1
+	// SEMANTIC_IMPORT_BINDING_KIND_PACKAGE_NAME binds the imported package's
+	// own declared name, which the importing file does not state (a Go import
+	// without an alias). local is empty.
+	SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_PACKAGE_NAME SemanticImportBindingKind = 2
+	// SEMANTIC_IMPORT_BINDING_KIND_BLANK binds no name (Go `import _ "…"`).
+	SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_BLANK SemanticImportBindingKind = 3
+	// SEMANTIC_IMPORT_BINDING_KIND_UNQUALIFIED makes the imported members
+	// reachable by their own names, unqualified (Go `import . "…"`, Python
+	// `from X import *`). local is empty.
+	SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_UNQUALIFIED SemanticImportBindingKind = 4
+)
+
+// Enum value maps for SemanticImportBindingKind.
+var (
+	SemanticImportBindingKind_name = map[int32]string{
+		0: "SEMANTIC_IMPORT_BINDING_KIND_UNSPECIFIED",
+		1: "SEMANTIC_IMPORT_BINDING_KIND_LOCAL",
+		2: "SEMANTIC_IMPORT_BINDING_KIND_PACKAGE_NAME",
+		3: "SEMANTIC_IMPORT_BINDING_KIND_BLANK",
+		4: "SEMANTIC_IMPORT_BINDING_KIND_UNQUALIFIED",
+	}
+	SemanticImportBindingKind_value = map[string]int32{
+		"SEMANTIC_IMPORT_BINDING_KIND_UNSPECIFIED":  0,
+		"SEMANTIC_IMPORT_BINDING_KIND_LOCAL":        1,
+		"SEMANTIC_IMPORT_BINDING_KIND_PACKAGE_NAME": 2,
+		"SEMANTIC_IMPORT_BINDING_KIND_BLANK":        3,
+		"SEMANTIC_IMPORT_BINDING_KIND_UNQUALIFIED":  4,
+	}
+)
+
+func (x SemanticImportBindingKind) Enum() *SemanticImportBindingKind {
+	p := new(SemanticImportBindingKind)
+	*p = x
+	return p
+}
+
+func (x SemanticImportBindingKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SemanticImportBindingKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_codefly_base_v1_semantic_proto_enumTypes[3].Descriptor()
+}
+
+func (SemanticImportBindingKind) Type() protoreflect.EnumType {
+	return &file_codefly_base_v1_semantic_proto_enumTypes[3]
+}
+
+func (x SemanticImportBindingKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SemanticImportBindingKind.Descriptor instead.
+func (SemanticImportBindingKind) EnumDescriptor() ([]byte, []int) {
+	return file_codefly_base_v1_semantic_proto_rawDescGZIP(), []int{3}
+}
+
 // SemanticLocation identifies a declaration or use without exposing source
 // bytes. Lines and columns are one-based and inclusive.
 type SemanticLocation struct {
@@ -407,9 +476,20 @@ type SemanticFile struct {
 	// variable's initializer, a class body. Calls inside a function or method
 	// are on that declaration's SemanticSymbol and are not repeated here.
 	// Meaningful only when the index sets file_calls_projected.
-	Calls         []*SemanticUse `protobuf:"bytes,6,rep,name=calls,proto3" json:"calls,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Calls []*SemanticUse `protobuf:"bytes,6,rep,name=calls,proto3" json:"calls,omitempty"`
+	// import_bindings are the names the file's imports bind, one per binding,
+	// so a consumer can tell what a call's qualifier refers to: an alias, a
+	// name imported on its own, or a local value of the same name. Meaningful
+	// only when import_bindings_projected is set.
+	ImportBindings []*SemanticImportBinding `protobuf:"bytes,7,rep,name=import_bindings,json=importBindings,proto3" json:"import_bindings,omitempty"`
+	// import_bindings_projected reports that the analyzer read this file's
+	// import bindings into import_bindings. It separates "this file binds no
+	// import" from "this analyzer does not read bindings for this language",
+	// which an empty list alone cannot express: an index built before the field
+	// existed leaves it false, and so does a language without binding support.
+	ImportBindingsProjected bool `protobuf:"varint,8,opt,name=import_bindings_projected,json=importBindingsProjected,proto3" json:"import_bindings_projected,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *SemanticFile) Reset() {
@@ -484,6 +564,98 @@ func (x *SemanticFile) GetCalls() []*SemanticUse {
 	return nil
 }
 
+func (x *SemanticFile) GetImportBindings() []*SemanticImportBinding {
+	if x != nil {
+		return x.ImportBindings
+	}
+	return nil
+}
+
+func (x *SemanticFile) GetImportBindingsProjected() bool {
+	if x != nil {
+		return x.ImportBindingsProjected
+	}
+	return false
+}
+
+// SemanticImportBinding is one name an import binds in a file, unresolved
+// beyond what the import statement itself says.
+type SemanticImportBinding struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// kind says how the import is reachable, and so whether local is set.
+	Kind SemanticImportBindingKind `protobuf:"varint,1,opt,name=kind,proto3,enum=codefly.base.v1.SemanticImportBindingKind" json:"kind,omitempty"`
+	// local is the name the file writes to reach the import. Set only for
+	// SEMANTIC_IMPORT_BINDING_KIND_LOCAL.
+	Local string `protobuf:"bytes,2,opt,name=local,proto3" json:"local,omitempty"`
+	// path is the imported package or module, spelled as in
+	// SemanticFile.imports. For Python `import a.b`, which binds a, it is a.
+	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	// member is the one name imported from path, for an import of a single
+	// name (Python `from X import f as g`: path X, member f, local g). Empty
+	// when the binding is the package or module itself.
+	Member        string `protobuf:"bytes,4,opt,name=member,proto3" json:"member,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SemanticImportBinding) Reset() {
+	*x = SemanticImportBinding{}
+	mi := &file_codefly_base_v1_semantic_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SemanticImportBinding) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SemanticImportBinding) ProtoMessage() {}
+
+func (x *SemanticImportBinding) ProtoReflect() protoreflect.Message {
+	mi := &file_codefly_base_v1_semantic_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SemanticImportBinding.ProtoReflect.Descriptor instead.
+func (*SemanticImportBinding) Descriptor() ([]byte, []int) {
+	return file_codefly_base_v1_semantic_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *SemanticImportBinding) GetKind() SemanticImportBindingKind {
+	if x != nil {
+		return x.Kind
+	}
+	return SemanticImportBindingKind_SEMANTIC_IMPORT_BINDING_KIND_UNSPECIFIED
+}
+
+func (x *SemanticImportBinding) GetLocal() string {
+	if x != nil {
+		return x.Local
+	}
+	return ""
+}
+
+func (x *SemanticImportBinding) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *SemanticImportBinding) GetMember() string {
+	if x != nil {
+		return x.Member
+	}
+	return ""
+}
+
 // SemanticSymbol is a declaration projected by the owning Codefly analyzer.
 // Signature is bounded declaration evidence; implementation bodies never
 // cross the agent boundary and are represented only by body_sha256.
@@ -525,7 +697,7 @@ type SemanticSymbol struct {
 
 func (x *SemanticSymbol) Reset() {
 	*x = SemanticSymbol{}
-	mi := &file_codefly_base_v1_semantic_proto_msgTypes[3]
+	mi := &file_codefly_base_v1_semantic_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -537,7 +709,7 @@ func (x *SemanticSymbol) String() string {
 func (*SemanticSymbol) ProtoMessage() {}
 
 func (x *SemanticSymbol) ProtoReflect() protoreflect.Message {
-	mi := &file_codefly_base_v1_semantic_proto_msgTypes[3]
+	mi := &file_codefly_base_v1_semantic_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -550,7 +722,7 @@ func (x *SemanticSymbol) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SemanticSymbol.ProtoReflect.Descriptor instead.
 func (*SemanticSymbol) Descriptor() ([]byte, []int) {
-	return file_codefly_base_v1_semantic_proto_rawDescGZIP(), []int{3}
+	return file_codefly_base_v1_semantic_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *SemanticSymbol) GetName() string {
@@ -654,7 +826,7 @@ type SemanticIssue struct {
 
 func (x *SemanticIssue) Reset() {
 	*x = SemanticIssue{}
-	mi := &file_codefly_base_v1_semantic_proto_msgTypes[4]
+	mi := &file_codefly_base_v1_semantic_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -666,7 +838,7 @@ func (x *SemanticIssue) String() string {
 func (*SemanticIssue) ProtoMessage() {}
 
 func (x *SemanticIssue) ProtoReflect() protoreflect.Message {
-	mi := &file_codefly_base_v1_semantic_proto_msgTypes[4]
+	mi := &file_codefly_base_v1_semantic_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -679,7 +851,7 @@ func (x *SemanticIssue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SemanticIssue.ProtoReflect.Descriptor instead.
 func (*SemanticIssue) Descriptor() ([]byte, []int) {
-	return file_codefly_base_v1_semantic_proto_rawDescGZIP(), []int{4}
+	return file_codefly_base_v1_semantic_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *SemanticIssue) GetCode() string {
@@ -737,7 +909,7 @@ type SemanticIndex struct {
 
 func (x *SemanticIndex) Reset() {
 	*x = SemanticIndex{}
-	mi := &file_codefly_base_v1_semantic_proto_msgTypes[5]
+	mi := &file_codefly_base_v1_semantic_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -749,7 +921,7 @@ func (x *SemanticIndex) String() string {
 func (*SemanticIndex) ProtoMessage() {}
 
 func (x *SemanticIndex) ProtoReflect() protoreflect.Message {
-	mi := &file_codefly_base_v1_semantic_proto_msgTypes[5]
+	mi := &file_codefly_base_v1_semantic_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -762,7 +934,7 @@ func (x *SemanticIndex) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SemanticIndex.ProtoReflect.Descriptor instead.
 func (*SemanticIndex) Descriptor() ([]byte, []int) {
-	return file_codefly_base_v1_semantic_proto_rawDescGZIP(), []int{5}
+	return file_codefly_base_v1_semantic_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *SemanticIndex) GetState() SemanticIndexState {
@@ -836,14 +1008,21 @@ const file_codefly_base_v1_semantic_proto_rawDesc = "" +
 	"end_column\x18\x05 \x01(\x05R\tendColumn\"`\n" +
 	"\vSemanticUse\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12=\n" +
-	"\blocation\x18\x02 \x01(\v2!.codefly.base.v1.SemanticLocationR\blocation\"\xd0\x01\n" +
+	"\blocation\x18\x02 \x01(\v2!.codefly.base.v1.SemanticLocationR\blocation\"\xdd\x02\n" +
 	"\fSemanticFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12%\n" +
 	"\x0econtent_sha256\x18\x02 \x01(\tR\rcontentSha256\x12\x1b\n" +
 	"\tbyte_size\x18\x03 \x01(\x03R\bbyteSize\x12\x18\n" +
 	"\aimports\x18\x04 \x03(\tR\aimports\x12\x1a\n" +
 	"\blanguage\x18\x05 \x01(\tR\blanguage\x122\n" +
-	"\x05calls\x18\x06 \x03(\v2\x1c.codefly.base.v1.SemanticUseR\x05calls\"\x9c\x04\n" +
+	"\x05calls\x18\x06 \x03(\v2\x1c.codefly.base.v1.SemanticUseR\x05calls\x12O\n" +
+	"\x0fimport_bindings\x18\a \x03(\v2&.codefly.base.v1.SemanticImportBindingR\x0eimportBindings\x12:\n" +
+	"\x19import_bindings_projected\x18\b \x01(\bR\x17importBindingsProjected\"\x99\x01\n" +
+	"\x15SemanticImportBinding\x12>\n" +
+	"\x04kind\x18\x01 \x01(\x0e2*.codefly.base.v1.SemanticImportBindingKindR\x04kind\x12\x14\n" +
+	"\x05local\x18\x02 \x01(\tR\x05local\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12\x16\n" +
+	"\x06member\x18\x04 \x01(\tR\x06member\"\x9c\x04\n" +
 	"\x0eSemanticSymbol\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12%\n" +
 	"\x0equalified_name\x18\x02 \x01(\tR\rqualifiedName\x127\n" +
@@ -900,7 +1079,13 @@ const file_codefly_base_v1_semantic_proto_rawDesc = "" +
 	"%SYMBOL_PATCH_FAILURE_REASON_AMBIGUOUS\x10\x03\x122\n" +
 	".SYMBOL_PATCH_FAILURE_REASON_SHARED_DECLARATION\x10\x04\x124\n" +
 	"0SYMBOL_PATCH_FAILURE_REASON_UNSUPPORTED_LANGUAGE\x10\x05\x123\n" +
-	"/SYMBOL_PATCH_FAILURE_REASON_INVALID_REPLACEMENT\x10\x06B\xc3\x01\n" +
+	"/SYMBOL_PATCH_FAILURE_REASON_INVALID_REPLACEMENT\x10\x06*\xf6\x01\n" +
+	"\x19SemanticImportBindingKind\x12,\n" +
+	"(SEMANTIC_IMPORT_BINDING_KIND_UNSPECIFIED\x10\x00\x12&\n" +
+	"\"SEMANTIC_IMPORT_BINDING_KIND_LOCAL\x10\x01\x12-\n" +
+	")SEMANTIC_IMPORT_BINDING_KIND_PACKAGE_NAME\x10\x02\x12&\n" +
+	"\"SEMANTIC_IMPORT_BINDING_KIND_BLANK\x10\x03\x12,\n" +
+	"(SEMANTIC_IMPORT_BINDING_KIND_UNQUALIFIED\x10\x04B\xc3\x01\n" +
 	"\x13com.codefly.base.v1B\rSemanticProtoP\x01Z?github.com/codefly-dev/core/generated/go/codefly/base/v1;basev1\xa2\x02\x03CBX\xaa\x02\x0fCodefly.Base.V1\xca\x02\x0fCodefly\\Base\\V1\xe2\x02\x1bCodefly\\Base\\V1\\GPBMetadata\xea\x02\x11Codefly::Base::V1b\x06proto3"
 
 var (
@@ -915,35 +1100,39 @@ func file_codefly_base_v1_semantic_proto_rawDescGZIP() []byte {
 	return file_codefly_base_v1_semantic_proto_rawDescData
 }
 
-var file_codefly_base_v1_semantic_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_codefly_base_v1_semantic_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_codefly_base_v1_semantic_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_codefly_base_v1_semantic_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_codefly_base_v1_semantic_proto_goTypes = []any{
-	(SemanticIndexState)(0),       // 0: codefly.base.v1.SemanticIndexState
-	(SemanticSymbolKind)(0),       // 1: codefly.base.v1.SemanticSymbolKind
-	(SymbolPatchFailureReason)(0), // 2: codefly.base.v1.SymbolPatchFailureReason
-	(*SemanticLocation)(nil),      // 3: codefly.base.v1.SemanticLocation
-	(*SemanticUse)(nil),           // 4: codefly.base.v1.SemanticUse
-	(*SemanticFile)(nil),          // 5: codefly.base.v1.SemanticFile
-	(*SemanticSymbol)(nil),        // 6: codefly.base.v1.SemanticSymbol
-	(*SemanticIssue)(nil),         // 7: codefly.base.v1.SemanticIssue
-	(*SemanticIndex)(nil),         // 8: codefly.base.v1.SemanticIndex
+	(SemanticIndexState)(0),        // 0: codefly.base.v1.SemanticIndexState
+	(SemanticSymbolKind)(0),        // 1: codefly.base.v1.SemanticSymbolKind
+	(SymbolPatchFailureReason)(0),  // 2: codefly.base.v1.SymbolPatchFailureReason
+	(SemanticImportBindingKind)(0), // 3: codefly.base.v1.SemanticImportBindingKind
+	(*SemanticLocation)(nil),       // 4: codefly.base.v1.SemanticLocation
+	(*SemanticUse)(nil),            // 5: codefly.base.v1.SemanticUse
+	(*SemanticFile)(nil),           // 6: codefly.base.v1.SemanticFile
+	(*SemanticImportBinding)(nil),  // 7: codefly.base.v1.SemanticImportBinding
+	(*SemanticSymbol)(nil),         // 8: codefly.base.v1.SemanticSymbol
+	(*SemanticIssue)(nil),          // 9: codefly.base.v1.SemanticIssue
+	(*SemanticIndex)(nil),          // 10: codefly.base.v1.SemanticIndex
 }
 var file_codefly_base_v1_semantic_proto_depIdxs = []int32{
-	3,  // 0: codefly.base.v1.SemanticUse.location:type_name -> codefly.base.v1.SemanticLocation
-	4,  // 1: codefly.base.v1.SemanticFile.calls:type_name -> codefly.base.v1.SemanticUse
-	1,  // 2: codefly.base.v1.SemanticSymbol.kind:type_name -> codefly.base.v1.SemanticSymbolKind
-	3,  // 3: codefly.base.v1.SemanticSymbol.location:type_name -> codefly.base.v1.SemanticLocation
-	4,  // 4: codefly.base.v1.SemanticSymbol.calls:type_name -> codefly.base.v1.SemanticUse
-	4,  // 5: codefly.base.v1.SemanticSymbol.references:type_name -> codefly.base.v1.SemanticUse
-	0,  // 6: codefly.base.v1.SemanticIndex.state:type_name -> codefly.base.v1.SemanticIndexState
-	5,  // 7: codefly.base.v1.SemanticIndex.files:type_name -> codefly.base.v1.SemanticFile
-	6,  // 8: codefly.base.v1.SemanticIndex.symbols:type_name -> codefly.base.v1.SemanticSymbol
-	7,  // 9: codefly.base.v1.SemanticIndex.issues:type_name -> codefly.base.v1.SemanticIssue
-	10, // [10:10] is the sub-list for method output_type
-	10, // [10:10] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	4,  // 0: codefly.base.v1.SemanticUse.location:type_name -> codefly.base.v1.SemanticLocation
+	5,  // 1: codefly.base.v1.SemanticFile.calls:type_name -> codefly.base.v1.SemanticUse
+	7,  // 2: codefly.base.v1.SemanticFile.import_bindings:type_name -> codefly.base.v1.SemanticImportBinding
+	3,  // 3: codefly.base.v1.SemanticImportBinding.kind:type_name -> codefly.base.v1.SemanticImportBindingKind
+	1,  // 4: codefly.base.v1.SemanticSymbol.kind:type_name -> codefly.base.v1.SemanticSymbolKind
+	4,  // 5: codefly.base.v1.SemanticSymbol.location:type_name -> codefly.base.v1.SemanticLocation
+	5,  // 6: codefly.base.v1.SemanticSymbol.calls:type_name -> codefly.base.v1.SemanticUse
+	5,  // 7: codefly.base.v1.SemanticSymbol.references:type_name -> codefly.base.v1.SemanticUse
+	0,  // 8: codefly.base.v1.SemanticIndex.state:type_name -> codefly.base.v1.SemanticIndexState
+	6,  // 9: codefly.base.v1.SemanticIndex.files:type_name -> codefly.base.v1.SemanticFile
+	8,  // 10: codefly.base.v1.SemanticIndex.symbols:type_name -> codefly.base.v1.SemanticSymbol
+	9,  // 11: codefly.base.v1.SemanticIndex.issues:type_name -> codefly.base.v1.SemanticIssue
+	12, // [12:12] is the sub-list for method output_type
+	12, // [12:12] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_codefly_base_v1_semantic_proto_init() }
@@ -956,8 +1145,8 @@ func file_codefly_base_v1_semantic_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_codefly_base_v1_semantic_proto_rawDesc), len(file_codefly_base_v1_semantic_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   6,
+			NumEnums:      4,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
