@@ -72,6 +72,16 @@ func WithWorkspaceResolver(ctx context.Context, resolver WorkspaceResolver) cont
 	return context.WithValue(ctx, workspaceResolverKey{}, resolver)
 }
 
+// DeclaringWorkspaceDir returns the directory of the workspace currently loading
+// its references. Calls outside workspace loading have no declaring directory.
+func DeclaringWorkspaceDir(ctx context.Context) string {
+	stack, _ := ctx.Value(workspaceStackKey{}).([]string)
+	if len(stack) == 0 {
+		return ""
+	}
+	return stack[len(stack)-1]
+}
+
 func enterWorkspaceComposition(ctx context.Context, dir string) (context.Context, error) {
 	canonical, err := filepath.EvalSymlinks(dir)
 	if err != nil {

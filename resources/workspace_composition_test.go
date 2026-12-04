@@ -96,3 +96,21 @@ func TestWorkspaceCompositionCannotSilentlyIgnoreUnresolvedRelease(t *testing.T)
 	_, err := resources.LoadWorkspaceFromDir(context.Background(), root)
 	require.ErrorContains(t, err, "requires host resolution")
 }
+
+func TestDeclaringWorkspaceDirFollowsNestedImports(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	compositionFile(t, root, "product/workspace.codefly.yaml", "name: product\nlayout: modules\nworkspaces: [{name: platform, source: team/platform, version: 1.0.0}]\n")
+	compositionFile(t, root, "platform/workspace.codefly.yaml", "name: platform\nlayout: modules\nworkspaces: [{name: base, source: team/base, version: 1.0.0}]\n")
+	compositionFile(t, root, "base/workspace.codefly.yaml", "name: base\nlayout: modules\n")
+	ctx := t.Context()
+	require.Empty(t, resources.DeclaringWorkspaceDir(ctx))
+	var declarations []string
+	ctx = resources.WithWorkspaceResolver(ctx, func(ctx context.Context, ref *resources.WorkspaceReference) (string, error) {
+		declarations = append(declarations, resources.DeclaringWorkspaceDir(ctx))
+		return filepath.Join(root, ref.Name), nil
+	})
+	_, err = resources.LoadWorkspaceFromDir(ctx, filepath.Join(root, "product"))
+	require.NoError(t, err)
+	require.Equal(t, []string{filepath.Join(root, "product"), filepath.Join(root, "platform")}, declarations)
+}
