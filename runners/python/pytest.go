@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/codefly-dev/core/languages/pythondeps"
 	"io"
 	"io/fs"
 	"os"
@@ -174,6 +175,11 @@ func RunPythonTests(ctx context.Context, sourceDir string, envVars []*resources.
 // carry coverage); the OnEvent callback still works against the
 // verbose stream.
 func RunPythonTestsStructured(ctx context.Context, sourceDir string, envVars []*resources.EnvironmentVariable, opts ...TestOptions) (run *StructuredTestRun, err error) {
+	// Dependencies are declared in pyproject.toml and locked by uv; a pip
+	// requirements file is refused, never installed from (pythondeps).
+	if err := pythondeps.Refuse(sourceDir); err != nil {
+		return nil, err
+	}
 	diagnosticRoots := []string{sourceDir}
 	defer func() {
 		if run != nil {
@@ -214,8 +220,8 @@ func RunPythonTestsStructured(ctx context.Context, sourceDir string, envVars []*
 	// through the same project-derived provisioning contract as an explicitly
 	// declared formula so the two production paths cannot drift. In particular,
 	// --no-project isolates the checkout but does NOT mean "ignore the project's
-	// requirements": requirement files, editable packaging, interpreter pins,
-	// groups, and extras remain project-owned input to uv.
+	// dependencies": editable packaging, interpreter pins, groups, and extras
+	// remain project-owned input to uv. pip requirements files are refused.
 	spec := SpecFromFormula(
 		[]string{"pytest"},
 		OutputJUnitXML,
@@ -267,8 +273,8 @@ func RunPythonTestsStructured(ctx context.Context, sourceDir string, envVars []*
 		spec.Selectors = append(spec.Selectors, opt.Target)
 	}
 
-	// Keep the adapter environment outside the checkout. Requirement files and
-	// editable packages work with --no-project. Dependency groups and extras
+	// Keep the adapter environment outside the checkout. Editable packages
+	// work with --no-project. Dependency groups and extras
 	// require pyproject discovery, so those runs use uv's isolated project mode:
 	// it resolves the declared sets without creating uv.lock or .venv beside the
 	// user's source. Persistent formula environments remain an explicit formula

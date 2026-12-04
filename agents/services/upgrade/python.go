@@ -1,81 +1,126 @@
 package upgrade
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	builderv1 "github.com/codefly-dev/core/generated/go/codefly/services/builder/v1"
+	"github.com/codefly-dev/core/languages/pythondeps"
 )
 
-// Python bumps Python deps in dir.
+// Python bumps Python dependencies in dir's uv lockfile.
 //
-// Strategy: parse requirements.txt, query `pip install --dry-run <pkg>==`
-// to find the latest version pip considers installable (respecting
-// already-installed constraints). For include_major=false we filter out
-// version jumps that cross the major component.
+// Dependencies are declared in pyproject.toml and locked in uv.lock; a pip
+// requirements file is refused (pythondeps). uv owns resolution: a dry run of
+// `uv lock --upgrade` lists every package it would move, the selection keeps
+// the ones Options allow (Only, and IncludeMajor=false drops a package any of
+// whose versions would cross a major component), and the upgrade re-locks
+// with `--upgrade-package` for exactly those packages. A package uv locks at
+// several versions (one per Python-version fork) reports them comma-joined.
+// pyproject.toml specifiers are never rewritten; an upgrade they forbid is not
+// offered. The reported changes are what the applying `uv lock` printed.
 //
-// dry_run: report what would change but never invoke pip install.
-// non-dry: rewrite requirements.txt with pinned versions and run
-// `pip install -r requirements.txt --upgrade` so the venv is also updated.
+// dry_run reports the selected changes and never writes uv.lock.
 func Python(ctx context.Context, dir string, opts Options) (*Result, error) {
-	if !have("pip") {
+	if err := pythondeps.Refuse(dir); err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pyproject.toml")); errors.Is(err, os.ErrNotExist) {
 		return &Result{}, nil
 	}
-	// pip list --outdated exits 0 even when packages are outdated (the JSON
-	// report is the success signal), so a non-zero exit here is a genuine run
-	// failure (pip missing, bad args, broken venv) and must be propagated.
-	out, err := runCmd(ctx, dir, "pip", "list", "--outdated", "--format", "json")
+	if _, err := os.Stat(filepath.Join(dir, "uv.lock")); errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("no uv.lock in %s: run `uv lock` and commit it before upgrading", dir)
+	}
+	if !have("uv") {
+		return nil, fmt.Errorf("uv is required to upgrade Python dependencies")
+	}
+	plan, err := uvLock(ctx, dir, "--upgrade", "--dry-run")
 	if err != nil {
 		return nil, err
 	}
-	if len(out) == 0 {
-		return &Result{}, nil
-	}
-	var entries []struct {
-		Name          string `json:"name"`
-		Version       string `json:"version"`
-		LatestVersion string `json:"latest_version"`
-	}
-	if err := json.Unmarshal(out, &entries); err != nil {
-		return nil, fmt.Errorf("failed to parse pip output: %w", err)
-	}
-
 	var changes []*builderv1.UpgradeChange
-	for _, e := range entries {
-		if !inOnly(e.Name, opts.Only) {
+	for _, change := range parseUvLockUpdates(plan) {
+		if !inOnly(change.Package, opts.Only) {
 			continue
 		}
-		if !opts.IncludeMajor && majorOf(e.Version) != majorOf(e.LatestVersion) {
+		if !opts.IncludeMajor && crossesMajor(change) {
 			continue
 		}
-		changes = append(changes, &builderv1.UpgradeChange{
-			Package: e.Name, From: e.Version, To: e.LatestVersion,
-		})
+		changes = append(changes, change)
 	}
-
-	if !opts.DryRun && len(changes) > 0 {
-		if err := rewriteRequirements(dir, changes); err != nil {
-			return nil, err
-		}
-		// Re-install upgraded packages into the venv pip is using.
-		args := []string{"install", "--upgrade"}
-		for _, c := range changes {
-			args = append(args, c.Package+"=="+c.To)
-		}
-		if _, err := runCmd(ctx, dir, "pip", args...); err != nil {
-			return nil, err
-		}
+	if opts.DryRun || len(changes) == 0 {
+		return &Result{Changes: changes}, nil
 	}
-
+	args := []string{}
+	for _, change := range changes {
+		args = append(args, "--upgrade-package", change.Package)
+	}
+	report, err := uvLock(ctx, dir, args...)
+	if err != nil {
+		return nil, err
+	}
 	return &Result{
-		Changes:      changes,
-		LockfileDiff: gitDiffShortstat(ctx, dir, "requirements.txt"),
+		Changes:      parseUvLockUpdates(report),
+		LockfileDiff: gitDiffShortstat(ctx, dir, "uv.lock"),
 	}, nil
+}
+
+// uvLock runs `uv lock` and returns its report. uv writes the report to
+// stderr; stdout and stderr are both returned so nothing it says is lost.
+func uvLock(ctx context.Context, dir string, args ...string) (string, error) {
+	c := exec.CommandContext(ctx, "uv", append([]string{"lock"}, args...)...)
+	c.Dir = dir
+	var output bytes.Buffer
+	c.Stdout = &output
+	c.Stderr = &output
+	if err := c.Run(); err != nil {
+		return "", fmt.Errorf("uv lock %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(output.String()))
+	}
+	return output.String(), nil
+}
+
+var uvLockUpdate = regexp.MustCompile(`^Updated? (\S+) (v\S+(?:, v\S+)*) -> (v\S+(?:, v\S+)*)$`)
+
+// parseUvLockUpdates reads the `Update <name> v<from> -> v<to>` lines of a
+// `uv lock --dry-run` report and the `Updated …` lines of an applying one.
+// Each side may list several comma-joined versions when uv forks the
+// resolution by Python version.
+func parseUvLockUpdates(report string) []*builderv1.UpgradeChange {
+	var changes []*builderv1.UpgradeChange
+	for _, line := range strings.Split(report, "\n") {
+		if m := uvLockUpdate.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+			changes = append(changes, &builderv1.UpgradeChange{Package: m[1], From: uvVersions(m[2]), To: uvVersions(m[3])})
+		}
+	}
+	return changes
+}
+
+// uvVersions turns uv's "v3.20, v3.21" into "3.20, 3.21".
+func uvVersions(list string) string {
+	versions := strings.Split(list, ", ")
+	for i, version := range versions {
+		versions[i] = strings.TrimPrefix(version, "v")
+	}
+	return strings.Join(versions, ", ")
+}
+
+// crossesMajor reports whether any version a change moves to has a different
+// major component from any version it moves from.
+func crossesMajor(change *builderv1.UpgradeChange) bool {
+	majors := map[string]bool{}
+	for _, side := range []string{change.From, change.To} {
+		for _, version := range strings.Split(side, ", ") {
+			majors[majorOf(version)] = true
+		}
+	}
+	return len(majors) > 1
 }
 
 // majorOf returns the leading numeric component of a version, or empty.
@@ -88,103 +133,4 @@ func majorOf(v string) string {
 		return m[1]
 	}
 	return ""
-}
-
-// rewriteRequirements updates the version pin for each upgraded package
-// in requirements.txt. Lines that don't match a known package are kept
-// verbatim (comments, -r, -e, --extra-index-url, etc.). If the file
-// doesn't exist, no-op.
-func rewriteRequirements(dir string, changes []*builderv1.UpgradeChange) error {
-	path := filepath.Join(dir, "requirements.txt")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	pinFor := map[string]string{}
-	for _, c := range changes {
-		pinFor[strings.ToLower(c.Package)] = c.To
-	}
-
-	lines := strings.Split(string(data), "\n")
-	for i, line := range lines {
-		trim := strings.TrimSpace(line)
-		if trim == "" || strings.HasPrefix(trim, "#") {
-			continue
-		}
-		requirement := parseRequirement(trim)
-		to, ok := pinFor[strings.ToLower(requirement.name)]
-		if !ok {
-			continue
-		}
-		// A hash pins the bytes of the old version. Dropping it would leave a
-		// file pip refuses, and keeping it would pin the wrong artifact.
-		if requirement.hashed {
-			return fmt.Errorf("requirements.txt pins %s by hash; regenerate its hashes for %s with the tool that wrote them", requirement.name, to)
-		}
-		lines[i] = requirement.pinned(to)
-	}
-	return os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644)
-}
-
-// requirement is one requirements.txt line, split into what a new pin
-// replaces (the version specifier) and what it must keep: the extras, which
-// select optional dependencies, the environment marker, and a trailing comment.
-type requirement struct {
-	name    string
-	extras  string // "[standard]", brackets included
-	marker  string // "; python_version < '3.9'", separator included
-	comment string // "# why", marker included
-	hashed  bool
-}
-
-func parseRequirement(line string) requirement {
-	var r requirement
-	// A comment starts at a '#' that follows whitespace.
-	if at := strings.Index(line, " #"); at >= 0 {
-		r.comment = strings.TrimSpace(line[at:])
-		line = strings.TrimSpace(line[:at])
-	}
-	// pip-compile writes each hash on a continuation line after the pin.
-	r.hashed = strings.Contains(line, "--hash") || strings.HasSuffix(line, "\\")
-	line = strings.TrimSpace(strings.TrimSuffix(line, "\\"))
-	if at := strings.Index(line, ";"); at >= 0 {
-		r.marker = "; " + strings.TrimSpace(line[at+1:])
-		line = strings.TrimSpace(line[:at])
-	}
-	r.name = splitOnSpecifier(line)
-	rest := strings.TrimSpace(strings.TrimPrefix(line, r.name))
-	if strings.HasPrefix(rest, "[") {
-		if end := strings.Index(rest, "]"); end >= 0 {
-			r.extras = strings.ReplaceAll(rest[:end+1], " ", "")
-		}
-	}
-	return r
-}
-
-func (r requirement) pinned(version string) string {
-	line := r.name + r.extras + "==" + version
-	if r.marker != "" {
-		line += " " + r.marker
-	}
-	if r.comment != "" {
-		line += "  " + r.comment
-	}
-	return line
-}
-
-// splitOnSpecifier extracts the bare package name from a requirements line.
-// "django==4.2.0" -> "django"; "requests>=2.28" -> "requests"; "uvicorn[standard]" -> "uvicorn".
-func splitOnSpecifier(line string) string {
-	// The name ends at the first specifier or extras bracket, whichever comes
-	// first: "uvicorn[standard]>=0.29" is uvicorn, not "uvicorn[standard]".
-	end := len(line)
-	for _, sep := range []string{"==", ">=", "<=", "~=", "!=", ">", "<", "[", "@"} {
-		if at := strings.Index(line, sep); at >= 0 && at < end {
-			end = at
-		}
-	}
-	return strings.TrimSpace(line[:end])
 }

@@ -125,11 +125,6 @@ func venvDependencyInstallArgs(pyPath string, spec TestFormulaSpec, buildRequire
 		args = append(args, "--exclude-newer", spec.ExcludeNewer)
 	}
 	args = append(args, "pip", "setuptools")
-	for _, r := range spec.Requirements {
-		if r != "" {
-			args = append(args, "-r", r)
-		}
-	}
 	for _, requirement := range buildRequirements {
 		if requirement = strings.TrimSpace(requirement); requirement != "" {
 			args = append(args, requirement)
@@ -265,7 +260,6 @@ func venvProvisionHash(spec TestFormulaSpec, buildRequirements []string) string 
 	if spec.NoBuildIsolation {
 		parts = append(parts, "nobuildiso")
 	}
-	reqs := append([]string{}, spec.Requirements...)
 	withs := append([]string{}, spec.With...)
 	builds := append([]string{}, buildRequirements...)
 	groups := append([]string{}, spec.DependencyGroups...)
@@ -277,13 +271,11 @@ func venvProvisionHash(spec TestFormulaSpec, buildRequirements []string) string 
 		}
 		environment = append(environment, variable.Key+"="+variable.ValueAsString())
 	}
-	sort.Strings(reqs)
 	sort.Strings(withs)
 	sort.Strings(builds)
 	sort.Strings(groups)
 	sort.Strings(extras)
 	sort.Strings(environment)
-	parts = append(parts, "req="+strings.Join(reqs, ","))
 	parts = append(parts, "with="+strings.Join(withs, ","))
 	parts = append(parts, "build="+strings.Join(builds, ","))
 	parts = append(parts, "groups="+strings.Join(groups, ","))

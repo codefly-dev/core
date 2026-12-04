@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/codefly-dev/core/languages/pythondeps"
+
 	"github.com/codefly-dev/core/resources"
 )
 
@@ -45,7 +47,6 @@ type TestFormulaSpec struct {
 	Python       string   // uv run --python <v>
 	ExcludeNewer string   // uv resolver --exclude-newer <RFC3339 timestamp>
 	Editable     bool     // uv run --with-editable .
-	Requirements []string // uv run --with-requirements <file>
 	With         []string // uv run --with <spec>
 	// DependencyGroups and Extras name project-declared test/development
 	// dependency sets. The plugin passes these names to uv; their contents stay
@@ -91,7 +92,7 @@ type TestFormulaSpec struct {
 	PersistentVenv bool
 	// venvPython, when non-empty, is the interpreter of an already-provisioned
 	// persistent venv; BuildUvArgs then runs against it and skips the
-	// editable/with/requirements flags (already installed). Set internally by
+	// editable/with flags (already installed). Set internally by
 	// RunFormulaStructured, never by callers.
 	venvPython string
 }
@@ -118,7 +119,7 @@ const (
 // SpecFromFormula translates a LANGUAGE-AGNOSTIC formula (generic command +
 // output + env + an opaque provisioning map) into the python/uv TestFormulaSpec.
 // This is the ONLY place python/uv knowledge interprets the provisioning bag:
-// the keys python / exclude_newer / editable / with / requirements / no_project
+// the keys python / exclude_newer / editable / with / no_project
 // become uv flags.
 // Callers (Mind, the agent handler) stay framework- and toolchain-blind.
 func SpecFromFormula(command []string, output string, env, provisioning map[string]string, selectors []string) TestFormulaSpec {
@@ -131,7 +132,6 @@ func SpecFromFormula(command []string, output string, env, provisioning map[stri
 		Python:           provisioning["python"],
 		ExcludeNewer:     strings.TrimSpace(provisioning["exclude_newer"]),
 		Editable:         provisioning["editable"] == "true",
-		Requirements:     splitComma(provisioning["requirements"]),
 		With:             splitComma(provisioning["with"]),
 		DependencyGroups: splitComma(provisioning["dependency_groups"]),
 		Extras:           splitComma(provisioning["extras"]),
@@ -233,8 +233,8 @@ func splitComma(s string) []string {
 // allocated for junit-xml output ("" for non-junit formats).
 func BuildUvArgs(spec TestFormulaSpec, junitFile string) []string {
 	// Persistent-venv path: the project + deps are ALREADY installed in the
-	// venv, so run against it with NO --with-editable / --with / --with-
-	// requirements (which would re-resolve and rebuild).
+	// venv, so run against it with NO --with-editable / --with (which would
+	// re-resolve and rebuild).
 	if spec.venvPython != "" {
 		args := []string{"run", "--python", spec.venvPython, "--no-project"}
 		args = append(args, spec.Command...)
@@ -275,11 +275,6 @@ func BuildUvArgs(spec TestFormulaSpec, junitFile string) []string {
 	}
 	if spec.NoBuildIsolation {
 		args = append(args, "--no-build-isolation")
-	}
-	for _, r := range spec.Requirements {
-		if r != "" {
-			args = append(args, "--with-requirements", r)
-		}
 	}
 	for _, w := range spec.With {
 		if w != "" {
@@ -467,6 +462,11 @@ func (w *materializeWatcher) Write(p []byte) (int, error) {
 // structured result, parsed by the formula's output format. One executor for
 // every python test runner — the formula data is what differs.
 func RunFormulaStructured(ctx context.Context, sourceDir string, spec TestFormulaSpec) (run *StructuredTestRun, err error) {
+	// Dependencies are declared in pyproject.toml and locked by uv; a pip
+	// requirements file is refused, never installed from (pythondeps).
+	if err := pythondeps.Refuse(sourceDir); err != nil {
+		return nil, err
+	}
 	diagnosticRoots := []string{sourceDir}
 	defer func() {
 		if run != nil {
