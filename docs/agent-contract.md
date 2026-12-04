@@ -460,6 +460,14 @@ what it carries, whatever contract it states: one declaring no inventory
 scope, or one whose digest is the one an earlier format computed, which is
 reported as that rather than as a digest mismatch. The plan, not the agent
 identity or Core pin, prevents a host from silently building the wrong tree.
+
+A build or local runtime can prepare these mirrors with `runners/gitsource`.
+Create one prefetch for consumers with the same source access. Fetch the
+locked Git revisions on the host, expose the resulting directory read-only to
+the consumer, and close the prefetch after the last reader exits. Each Git
+process inherits the host's credential helper. The consumer receives the
+verified Git objects and refs.
+
 `runtime-backend-declaration/v1` is explicitly advertised by plugins that own
 the completeness of their `supported_backends`, as above.
 `runtime-init-dependency-mappings/v1` is explicitly advertised by runtimes that
