@@ -9,7 +9,9 @@ import (
 )
 
 // `buf dep update` resolves buf.yaml's dependencies against the Buf Schema
-// Registry, the one generation step that needs a remote. The registry answers
+// Registry and writes buf.lock. Generation runs it only to create the lock a
+// service's proto tree has never had (see buflock.go); otherwise buf reads the
+// committed lock. The registry answers
 // Unavailable now and then ("the server hosted at that remote is
 // unavailable"), and a single such answer failed a whole sync, so the step is
 // retried a bounded number of times. Retrying is safe because the step is

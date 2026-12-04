@@ -137,6 +137,16 @@ func (g *Buf) Generate(ctx context.Context) error {
 	}
 	w.Info("detected changes to the proto: re-generating code", wool.DirField(g.Dir))
 
+	// buf generate resolves dependencies from the committed buf.lock, never
+	// from the registry's newest commit. The lock is written here only when the
+	// tree has never had one; a lock missing a declared dependency is refused
+	// before anything is touched. See buflock.go.
+	protoDir := path.Join(g.Dir, "proto")
+	createLock, err := lockCreationNeeded(protoDir)
+	if err != nil {
+		return w.Wrapf(err, "cannot generate from an incomplete buf.lock")
+	}
+
 	var image *resources.DockerImage
 	if dockerrun.DockerEngineRunning(ctx) {
 		var imgErr error
@@ -161,7 +171,7 @@ func (g *Buf) Generate(ctx context.Context) error {
 		runner.WithWorkDir("/workspace/proto")
 		runner.WithUser(hostUserSpec())
 	} else {
-		runner.WithWorkDir(path.Join(g.Dir, "proto"))
+		runner.WithWorkDir(protoDir)
 	}
 	runner.WithPause()
 
@@ -183,8 +193,11 @@ func (g *Buf) Generate(ctx context.Context) error {
 		return w.Wrapf(err, "cannot init runner")
 	}
 
-	if err := updateBufDependencies(ctx, runner); err != nil {
-		return w.Wrapf(err, "cannot update buf")
+	if createLock {
+		w.Warn("no buf.lock: resolving buf dependencies and writing it; commit it", wool.DirField(protoDir))
+		if err = updateBufDependencies(ctx, runner); err != nil {
+			return w.Wrapf(err, "cannot write buf.lock")
+		}
 	}
 
 	proc, err := runner.NewProcess("buf", "generate")
