@@ -191,6 +191,7 @@ func TestDetectReadsNothingItWasNotGiven(t *testing.T) {
 func TestDetectReadsCallsOutsideFunctions(t *testing.T) {
 	contract := full(t)
 	index := &basev1.SemanticIndex{
+		State:              basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_COMPLETE,
 		FileCallsProjected: true,
 		Files: []*basev1.SemanticFile{{
 			Path: "app/db.py", Language: "python", Imports: []string{"psycopg"},
@@ -212,7 +213,7 @@ func TestDetectReadsCallsOutsideFunctions(t *testing.T) {
 func TestUnreadSaysWhenInitializersWereNotProjected(t *testing.T) {
 	contract := full(t)
 	old := func(language string) *basev1.SemanticIndex {
-		return &basev1.SemanticIndex{Files: []*basev1.SemanticFile{{Path: "a", Language: language}}}
+		return &basev1.SemanticIndex{State: basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_COMPLETE, Files: []*basev1.SemanticFile{{Path: "a", Language: language}}}
 	}
 	if unread := contract.Unread(old("go")); len(unread) != 1 || !strings.Contains(unread[0], "calls outside functions and methods") {
 		t.Fatalf("a go clause forbids a call and go initializers went unread: %v", unread)
@@ -336,5 +337,41 @@ func TestALocalValueSpelledLikeThePackageIsNotThePackage(t *testing.T) {
 	old := []Finding{call("X-Y-1", "go", library+".Open", "a.go", 10)}
 	if findings := contract.Detect(indexOf(file)); !reflect.DeepEqual(findings, old) {
 		t.Fatalf("without bindings: got %+v\nwant %+v", findings, old)
+	}
+}
+
+// What an index missed is a gap only where one of the contract's clauses
+// could have matched: unread code in a language it names, or a file whose
+// name does not say what it holds.
+func TestUnreadCountsOnlyWhatAClauseCouldHaveMatchedIn(t *testing.T) {
+	contract := full(t) // clauses for go and python
+	degraded := basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_DEGRADED
+	index := func(languages []string, issues ...string) *basev1.SemanticIndex {
+		out := &basev1.SemanticIndex{State: degraded, FileCallsProjected: true, Languages: languages}
+		for _, path := range issues {
+			out.Issues = append(out.Issues, &basev1.SemanticIssue{Code: "unsupported_source", Path: path, Message: "unread"})
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		index *basev1.SemanticIndex
+		want  []string
+	}{
+		"data only":                    {index([]string{"go"}, "notes.txt", "case.golden", "schema.sql", "stub.pyi", "py.typed", ".env.example", "sheet.xlsx", "rows.jsonl", "doc.docx"), nil},
+		"code in another language":     {index([]string{"go"}, "main.rb", "Dockerfile"), nil},
+		"unread go":                    {index([]string{"go"}, "notes.txt", "store/big.go"), []string{"the semantic index is SEMANTIC_INDEX_STATE_DEGRADED", "store/big.go: unread"}},
+		"unread python":                {index(nil, "app/broken.py"), []string{"the semantic index is SEMANTIC_INDEX_STATE_DEGRADED", "app/broken.py: unread"}},
+		"a name that says nothing":     {index([]string{"go"}, "scripts/start"), []string{"the semantic index is SEMANTIC_INDEX_STATE_DEGRADED", "scripts/start: unread"}},
+		"no file named, no language":   {index(nil), []string{"the semantic index is SEMANTIC_INDEX_STATE_DEGRADED"}},
+		"no file named, a target":      {index([]string{"python"}), []string{"the semantic index is SEMANTIC_INDEX_STATE_DEGRADED"}},
+		"no file named, other targets": {index([]string{"rust"}), nil},
+	} {
+		if got := contract.Unread(c.index); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %q, want %q", name, got, c.want)
+		}
+	}
+	textOnly := &Contract{Schema: SchemaV1, Summary: "s", Rules: []Rule{{ID: "X-Y-1", Title: "t", Severity: SeverityError, Since: "1.0.0", Rationale: "r", Do: "d"}}}
+	if got := textOnly.Unread(index(nil, "store/big.go", "scripts/start")); got != nil {
+		t.Fatalf("a contract that detects nothing misses nothing: %q", got)
 	}
 }

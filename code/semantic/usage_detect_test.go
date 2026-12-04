@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	usagecontract "github.com/codefly-dev/core/contracts/usage"
@@ -393,4 +395,180 @@ from .local import thing as other
 	if want := map[string]bool{"a.go": true, "a.py": true, "a.rs": false}; !reflect.DeepEqual(projected, want) {
 		t.Fatalf("projected = %v, want %v", projected, want)
 	}
+}
+
+// The file mixes that made `codefly lint usage` stop with "not everything
+// could be read" and no finding: module-document-store (Go beside SQL, text
+// and office fixtures) and module-platform-host (Python beside stubs, a
+// py.typed marker and data). Nothing beside the code holds code a Go or Python
+// rule could match in, so the check is whole; a Go or Python file the
+// analyzer could not read still leaves it partial.
+func TestUsageCoverageGapsAreOnlyUnreadSourceARuleTargets(t *testing.T) {
+	contract, err := usagecontract.Parse([]byte(`schema: codefly/usage/v1
+summary: Reach the store only through its library.
+rules:
+  - id: STORE-CONN-001
+    title: Open the store only through the library
+    severity: error
+    since: 1.4.0
+    rationale: A raw connection bypasses the tenant checks.
+    do: Request a scoped reader or writer from the library.
+    detect:
+      - language: go
+        forbid-call: [database/sql.Open]
+      - language: python
+        forbid-call: [psycopg.connect]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtures := map[string]string{
+		".env.example":                      "DATABASE_URL=\n",
+		"README.md":                         "# Store\n",
+		"testdata/input.txt":                "plain text\n",
+		"testdata/expected.golden":          "golden output\n",
+		"testdata/table.xlsx":               "PK\x03\x04\x00\x00binary",
+		"testdata/letter.docx":              "PK\x03\x04\x00\x00binary",
+		"testdata/events.jsonl":             "{\"a\":1}\n{\"a\":2}\n",
+		"testdata/golden/case1":             "no interpreter line\n",
+		"migrations/0001_init.sql":          "CREATE TABLE documents (id TEXT);\n",
+		"Dockerfile":                        "FROM scratch\n",
+		"Makefile":                          "all:\n\ttrue\n",
+		"src/platform_host/__init__.pyi":    "def run() -> None: ...\n",
+		"src/platform_host/py.typed":        "",
+		"src/platform_host/fixtures/a.csv":  "a,b\n1,2\n",
+		"src/platform_host/fixtures/b.yaml": "a: 1\n",
+	}
+	sources := map[string]string{
+		"store/store.go":            "package store\n\nfunc Get() string { return \"\" }\n",
+		"src/platform_host/host.py": "def serve():\n    return 1\n",
+	}
+	write := func(t *testing.T, root string, files map[string]string) {
+		t.Helper()
+		for name, body := range files {
+			filename := filepath.Join(root, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filename, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	index := func(t *testing.T, root string) *basev1.SemanticIndex {
+		t.Helper()
+		response, err := newSemanticServer(root).Execute(t.Context(), &codev1.CodeRequest{Operation: &codev1.CodeRequest_GetSemanticIndex{GetSemanticIndex: &codev1.GetSemanticIndexRequest{}}})
+		if err != nil || response.GetFailure() != nil {
+			t.Fatalf("index: %v %v", err, response.GetFailure())
+		}
+		return response.GetGetSemanticIndex()
+	}
+
+	t.Run("data and fixtures beside the code are no gap", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, fixtures)
+		write(t, root, sources)
+		got := index(t, root)
+		// SQL, a Dockerfile and a Makefile are code, in languages no clause
+		// here names: the index says they went unread, and this contract
+		// lost nothing to them. No data file is an issue at all.
+		var paths []string
+		for _, issue := range got.GetIssues() {
+			paths = append(paths, issue.GetPath())
+		}
+		if !slices.Equal(paths, []string{"Dockerfile", "Makefile", "migrations/0001_init.sql"}) {
+			t.Fatalf("issues = %v, want only the code without an analyzer", got.GetIssues())
+		}
+		if unread := contract.Unread(got); len(unread) != 0 {
+			t.Fatalf("data, fixtures and code in other languages are no gap for a Go and Python contract: %v", unread)
+		}
+		if !slices.Equal(got.GetLanguages(), []string{"go", "python"}) {
+			t.Fatalf("languages = %v", got.GetLanguages())
+		}
+	})
+
+	t.Run("an old index that reported data is read the same way", func(t *testing.T) {
+		old := &basev1.SemanticIndex{
+			State: basev1.SemanticIndexState_SEMANTIC_INDEX_STATE_DEGRADED, FileCallsProjected: true, Languages: []string{"go"},
+			Files: []*basev1.SemanticFile{{Path: "store/store.go", Language: "go"}},
+		}
+		for name := range fixtures {
+			if !strings.Contains(name, "/case1") {
+				old.Issues = append(old.Issues, &basev1.SemanticIssue{Code: "unsupported_source", Path: name, Message: "file format has no semantic analyzer and is not classified as data"})
+			}
+		}
+		if unread := contract.Unread(old); len(unread) != 0 {
+			t.Fatalf("an index built before this classification reports data; it is still no gap: %v", unread)
+		}
+	})
+
+	t.Run("a script without an extension is read as its interpreter's language", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, map[string]string{"scripts/migrate": "#!/usr/bin/env python3\nimport psycopg\npsycopg.connect()\n", "scripts/notes": "just text\n"})
+		got := index(t, root)
+		if len(got.GetIssues()) != 0 || len(contract.Detect(got)) != 1 || contract.Detect(got)[0].Path != "scripts/migrate" {
+			t.Fatalf("index = %v; findings = %v", got, contract.Detect(got))
+		}
+	})
+
+	t.Run("unreadable Go and Python files are gaps", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, fixtures)
+		write(t, root, sources)
+		write(t, root, map[string]string{"store/broken.go": "package store\nfunc (\n", "src/platform_host/broken.py": "def broken(:\n"})
+		got := index(t, root)
+		unread := contract.Unread(got)
+		want := []string{"the semantic index is SEMANTIC_INDEX_STATE_DEGRADED", "src/platform_host/broken.py: ", "store/broken.go: "}
+		if len(unread) != len(want) {
+			t.Fatalf("unread = %v, want %v", unread, want)
+		}
+		for i := range want {
+			if !strings.HasPrefix(unread[i], want[i]) {
+				t.Fatalf("unread = %v, want %v", unread, want)
+			}
+		}
+	})
+
+	t.Run("a Go file that cannot be opened is a gap", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, sources)
+		locked := filepath.Join(root, "store", "locked.go")
+		write(t, root, map[string]string{"store/locked.go": "package store\n"})
+		if err := os.Chmod(locked, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o600) })
+		if _, err := os.ReadFile(locked); err == nil {
+			t.Skip("this user reads a file without permission")
+		}
+		got := index(t, root)
+		if unread := contract.Unread(got); len(unread) != 2 || !strings.HasPrefix(unread[1], "store/locked.go: ") {
+			t.Fatalf("unread = %v", unread)
+		}
+	})
+
+	t.Run("SQL is a gap for a contract with a sql clause", func(t *testing.T) {
+		sql, err := usagecontract.Parse([]byte(`schema: codefly/usage/v1
+summary: s
+rules:
+  - id: SQL-RAW-001
+    title: t
+    severity: warn
+    since: 1.0.0
+    rationale: r
+    do: d
+    detect:
+      - language: sql
+        forbid-import: [pg_catalog]
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := t.TempDir()
+		write(t, root, fixtures)
+		write(t, root, sources)
+		if unread := sql.Unread(index(t, root)); len(unread) != 2 || !strings.HasPrefix(unread[1], "migrations/0001_init.sql: ") {
+			t.Fatalf("unread = %v", unread)
+		}
+	})
 }
