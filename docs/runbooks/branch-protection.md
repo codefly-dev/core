@@ -109,7 +109,7 @@ Registry cache clean runner (next)
 coverage, `govulncheck`, and the version/tag, CGO-free and Darwin guards. It is
 the check #447 was red on. Since that work moved into parallel jobs (`Test
 (shard 1..6)`, `Coverage`, `CGO-free surface`, `Darwin surface`,
-`govulncheck`, `Contract guards`), `Build` is an aggregator: `if: always()`, so
+`govulncheck`, `Contract guards`, `networking`), `Build` is an aggregator: `if: always()`, so
 it is never skipped, and one step that fails unless every job it needs
 succeeded. Those jobs are therefore not required by name — requiring `Build`
 requires them, and the ruleset does not have to track the shard count.
