@@ -138,7 +138,12 @@ var latestReleaseTag = githubLatestReleaseTag
 
 func githubLatestReleaseTag(ctx context.Context, owner, repo string) (string, error) {
 	token, sources := ReleaseToken()
-	release, _, err := newGitHubReleaseClient(token).Repositories.GetLatestRelease(ctx, owner, repo)
+	client := newGitHubReleaseClient(token)
+	var release *github.RepositoryRelease
+	err := releaseRetry.do(ctx, func() (err error) {
+		release, _, err = client.Repositories.GetLatestRelease(ctx, owner, repo)
+		return err
+	})
 	if err != nil {
 		return "", explainReleaseRefusal(err, token, sources)
 	}
