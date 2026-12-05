@@ -14,7 +14,10 @@
 // Three NetworkAccess types describe how a peer reaches an instance:
 // Native (localhost), Container (host.docker.internal), and Public
 // (load balancer / ingress). Callers filter mappings by access type
-// to pick the right address for their context.
+// to pick the right address for their context. Docker-backed providers that
+// advertise both native and container access publish their port with
+// dockerrun.WithPeerPortMapping. On Linux peers reach the daemon’s private
+// bridge gateway, and native callers reach the same port on loopback.
 //
 // DNS lookup is delegated to a DNSManager interface (see
 // core/configurations.Manager) so the network layer doesn't depend on
