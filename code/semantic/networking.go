@@ -13,6 +13,8 @@ import (
 )
 
 const (
+	nodeTypeIdentifier = "type_identifier"
+	nodeAttribute      = "attribute"
 	// NetworkRuleRawCall identifies a direct call to a transport.
 	NetworkRuleRawCall = "raw-network-call"
 	// NetworkRuleEndpoint identifies a literal used as an endpoint.
@@ -119,14 +121,46 @@ func networkSyntax(ctx context.Context, language semanticLanguage, path string, 
 	return findings, nil
 }
 
-func rawNetworkCall(language string, n *sitter.Node, body []byte, names map[string]string) string {
-	name := semanticCallName(n, body)
-	if n.Kind() == "new_expression" {
-		target := n.ChildByFieldName("constructor")
-		if target != nil {
-			name = target.Utf8Text(body)
+// A continuation on the result of a call is a different operation. The
+// semantic index's display name intentionally truncates complex receivers;
+// using it here would count fetch(route).then(read) as two network calls.
+func networkCallName(n *sitter.Node, body []byte) string {
+	var target *sitter.Node
+	switch n.Kind() {
+	case "call", nodeCallExpression:
+		target = n.ChildByFieldName("function")
+	case "new_expression":
+		target = n.ChildByFieldName("constructor")
+	}
+	return networkMember(target, body)
+}
+
+func networkMember(n *sitter.Node, body []byte) string {
+	if n == nil {
+		return ""
+	}
+	switch n.Kind() {
+	case nodeIdentifier, "property_identifier", nodeTypeIdentifier, "scoped_identifier":
+		return n.Utf8Text(body)
+	case "member_expression", nodeAttribute, "subscript_expression":
+		base := networkMember(n.ChildByFieldName("object"), body)
+		if base == "" {
+			return ""
+		}
+		for _, field := range []string{"property", nodeAttribute, "index"} {
+			if part := n.ChildByFieldName(field); part != nil {
+				if field == "index" && part.Kind() != nodeString {
+					return ""
+				}
+				return base + "." + strings.Trim(part.Utf8Text(body), "'\"")
+			}
 		}
 	}
+	return ""
+}
+
+func rawNetworkCall(language string, n *sitter.Node, body []byte, names map[string]string) string {
+	name := networkCallName(n, body)
 	if name == "" {
 		return ""
 	}

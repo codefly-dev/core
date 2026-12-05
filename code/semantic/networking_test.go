@@ -21,6 +21,8 @@ func TestNetworkingChecksAuthoredCallersAndEndpoints(t *testing.T) {
 		{"smoke.sh", "echo 'curl -s URL'\ncurl --fail \"$endpoint\"\n", []string{NetworkRuleRawCall}},
 		{"sentinel.go", "package c\nimport web \"net/http\"\nfunc f(){web.Get(\"https://192.0.2.10/resource\")}", []string{NetworkRuleRawCall, NetworkRuleEndpoint}},
 
+		{"continuation.ts", "fetch(target).then(read).catch(recover)", []string{NetworkRuleRawCall}},
+		{"computed.ts", "globalThis['fetch'](target)", []string{NetworkRuleRawCall}},
 		{"client.py", "from requests import get as read\nread(route)\n", []string{NetworkRuleRawCall}},
 		{"lib.rs", "fn call() { reqwest::get(route); }", []string{NetworkRuleRawCall}},
 		{"client.ts", "const helpLink = 'https://example.invalid/docs';\nservice.read(opts);", nil},
