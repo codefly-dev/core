@@ -70,7 +70,11 @@ func FetchReleaseAsset(ctx context.Context, releaseURL string, client *github.Cl
 		return nil, fmt.Errorf("GitHub release client is required")
 	}
 	owner, repo, tag, name := parts[0], parts[1], parts[4], parts[5]
-	release, _, err := client.Repositories.GetReleaseByTag(ctx, owner, repo, tag)
+	var release *github.RepositoryRelease
+	err = releaseRetry.do(ctx, func() (err error) {
+		release, _, err = client.Repositories.GetReleaseByTag(ctx, owner, repo, tag)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("resolve agent release: %w", err)
 	}
@@ -99,7 +103,13 @@ func FetchReleaseAsset(ctx context.Context, releaseURL string, client *github.Cl
 	if err != nil {
 		return nil, err
 	}
-	body, _, err := client.Repositories.DownloadReleaseAsset(ctx, owner, repo, found.GetID(), agentDownloadClient)
+	// Only opening the asset is retried: once its bytes flow they go to the
+	// caller, and a transfer cut short is not repeated behind its back.
+	var body io.ReadCloser
+	err = releaseRetry.do(ctx, func() (err error) {
+		body, _, err = client.Repositories.DownloadReleaseAsset(ctx, owner, repo, found.GetID(), agentDownloadClient)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("open agent release asset: %w", err)
 	}
@@ -114,22 +124,17 @@ func FetchReleaseAsset(ctx context.Context, releaseURL string, client *github.Cl
 // shows GitHub agreeing with itself.
 func releaseAssetDigest(ctx context.Context, client *github.Client, owner, repo string, asset, checksums *github.ReleaseAsset) (string, string, error) {
 	if checksums != nil {
-		body, _, err := client.Repositories.DownloadReleaseAsset(ctx, owner, repo, checksums.GetID(), agentDownloadClient)
+		// The checksums file is small and read whole, so a failure anywhere
+		// in its transfer is retried, not only before its headers.
+		var raw []byte
+		err := releaseRetry.do(ctx, func() (err error) {
+			raw, err = readReleaseChecksums(ctx, client, owner, repo, checksums.GetID())
+			return err
+		})
 		if err != nil {
 			return "", "", fmt.Errorf("read the release's checksums: %w", err)
 		}
-		if body == nil {
-			return "", "", fmt.Errorf("release checksums returned no content")
-		}
-		defer func() { _ = body.Close() }()
-		var raw bytes.Buffer
-		if _, err := io.Copy(&raw, io.LimitReader(body, (1<<20)+1)); err != nil {
-			return "", "", fmt.Errorf("read the release's checksums: %w", err)
-		}
-		if raw.Len() > 1<<20 {
-			return "", "", fmt.Errorf("release checksums exceed 1 MiB")
-		}
-		entries, err := parseChecksums(raw.Bytes())
+		entries, err := parseChecksums(raw)
 		if err != nil {
 			return "", "", err
 		}
@@ -146,6 +151,26 @@ func releaseAssetDigest(ctx context.Context, client *github.Client, owner, repo 
 		return strings.ToLower(recorded), DigestFromGitHub, nil
 	}
 	return "", "", nil
+}
+
+// readReleaseChecksums reads one checksums asset whole, refusing more than 1 MiB.
+func readReleaseChecksums(ctx context.Context, client *github.Client, owner, repo string, id int64) ([]byte, error) {
+	body, _, err := client.Repositories.DownloadReleaseAsset(ctx, owner, repo, id, agentDownloadClient)
+	if err != nil {
+		return nil, err
+	}
+	if body == nil {
+		return nil, fmt.Errorf("release checksums returned no content")
+	}
+	defer func() { _ = body.Close() }()
+	var raw bytes.Buffer
+	if _, err := io.Copy(&raw, io.LimitReader(body, (1<<20)+1)); err != nil {
+		return nil, err
+	}
+	if raw.Len() > 1<<20 {
+		return nil, fmt.Errorf("release checksums exceed 1 MiB")
+	}
+	return raw.Bytes(), nil
 }
 
 func validSHA256(value string) bool {
