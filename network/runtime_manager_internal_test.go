@@ -7,12 +7,21 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
 func TestKernelTemporaryPortProbeOwnsLoopbackPort(t *testing.T) {
-	listener, allocatedPort, err := listenTemporaryPort()
+	var listener *net.TCPListener
+	var allocatedPort uint16
+	var err error
+	for attempt := 0; attempt < temporaryPortAttempts; attempt++ {
+		listener, allocatedPort, err = listenTemporaryPort()
+		if !errors.Is(err, syscall.EADDRINUSE) {
+			break
+		}
+	}
 	if err != nil {
 		t.Fatalf("bind kernel-assigned loopback port: %v", err)
 	}

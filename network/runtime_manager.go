@@ -331,9 +331,9 @@ var ErrTemporaryPortUnavailable = errors.New("no temporary port available")
 // for the way codefly allocates ports.
 var ErrTemporaryPortUnsupported = errors.New("temporary port allocation unsupported on this host")
 
-// AllocateTemporaryPort asks the kernel to bind an ephemeral IPv4 loopback
+// AllocateTemporaryPort binds a temporary IPv4 loopback
 // port, records it in this manager, then releases the probe listener so the
-// service runtime can bind it. Kernel allocation avoids the low-entropy,
+// service runtime can bind it. Independently selected ports avoid the low-entropy,
 // process-local starting points that caused independent test CLIs to select the
 // same sequential port.
 //
@@ -412,7 +412,7 @@ func (m *RuntimeManager) ReleasePort(port uint16) {
 // descriptors — which clears on its own — from one that cannot serve loopback
 // at all, which never will.
 func isRetryableListenError(err error) bool {
-	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE)
+	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) || errors.Is(err, syscall.EADDRINUSE)
 }
 
 // waitTemporaryPortBackoff pauses between attempts, returning early when the
@@ -428,9 +428,13 @@ func waitTemporaryPortBackoff(ctx context.Context) {
 }
 
 func listenTemporaryPort() (*net.TCPListener, uint16, error) {
+	candidate, err := temporaryBindPort()
+	if err != nil {
+		return nil, 0, err
+	}
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{
 		IP:   net.IPv4(127, 0, 0, 1),
-		Port: 0,
+		Port: candidate,
 	})
 	if err != nil {
 		return nil, 0, err

@@ -8,6 +8,10 @@
 //     restart, while the same service running under distinct runtimes
 //     (native/nix vs container) gets non-colliding host ports.
 //
+// Disposable runs probe a temporary loopback port. On macOS the candidate
+// excludes the configured automatic TCP ranges so a port-zero listener cannot
+// take the service address while the service starts.
+//
 // Kubernetes deployment DNS, port forwarding and log streaming belong to
 // the CLI's remotenetwork package.
 //
