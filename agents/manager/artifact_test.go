@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codefly-dev/core/internal/grpctest"
+
 	"github.com/codefly-dev/core/artifactexecution"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	agentv1 "github.com/codefly-dev/core/generated/go/codefly/services/agent/v1"
@@ -21,9 +23,7 @@ import (
 	"github.com/codefly-dev/core/resources"
 	"github.com/codefly-dev/core/solution"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
@@ -90,9 +90,7 @@ func TestLoadArtifact(t *testing.T) {
 			require.Equal(t, digest, conn.ProcessInfo().ArtifactDigest)
 			require.NotEqual(t, path, conn.artifactPath)
 			require.True(t, conn.group.Alive())
-			unauthenticated, err := grpc.NewClient(conn.GRPCConn().Target(), grpc.WithTransportCredentials(insecure.NewCredentials()))
-			require.NoError(t, err)
-			defer unauthenticated.Close()
+			unauthenticated := grpctest.Dial(t, conn.GRPCConn().Target())
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 			_, err = agentv1.NewAgentClient(unauthenticated).GetAgentInformation(ctx, &agentv1.AgentInformationRequest{})

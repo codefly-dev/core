@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codefly-dev/core/internal/grpctest"
+
 	solutionv1 "github.com/codefly-dev/core/generated/go/codefly/services/solution/v1"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -57,11 +57,7 @@ func TestServeRegistersSolution(t *testing.T) {
 
 	endpoint := readHandshakeEndpoint(t, stdout, stderr)
 
-	conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		t.Fatalf("dial %s: %v", endpoint, err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
+	conn := grpctest.Dial(t, endpoint)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

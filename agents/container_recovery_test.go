@@ -9,12 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codefly-dev/core/internal/grpctest"
+
 	"github.com/codefly-dev/core/agents/contract"
 	agentv1 "github.com/codefly-dev/core/generated/go/codefly/services/agent/v1"
 	"github.com/codefly-dev/core/runners/recoveryscope"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -49,9 +50,7 @@ func TestAgentAcknowledgesInheritedContainerRecoveryOverGRPC(t *testing.T) {
 			require.NoError(t, command.Start())
 			t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
 			endpoint := readHandshakeEndpoint(t, stdout, stderr)
-			conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = conn.Close() })
+			conn := grpctest.Dial(t, endpoint)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			ctx = metadata.AppendToOutgoingContext(ctx, AuthMetadataKey, "recovery-test")

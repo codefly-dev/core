@@ -198,11 +198,9 @@ func doWhoAmI(ctx context.Context) (*toolboxv1.CallToolResponse, error) {
 }
 
 func doFetch(ctx context.Context, req *toolboxv1.CallToolRequest) (*toolboxv1.CallToolResponse, error) {
-	url := "http://example.com"
-	if req.Arguments != nil {
-		if v, ok := req.Arguments.AsMap()["url"].(string); ok && v != "" {
-			url = v
-		}
+	url := req.GetArguments().GetFields()["url"].GetStringValue()
+	if url == "" {
+		return &toolboxv1.CallToolResponse{Error: "net.fetch requires a URL"}, nil
 	}
 	client := &http.Client{Timeout: 2 * time.Second}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

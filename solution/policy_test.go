@@ -2,17 +2,16 @@ package solution_test
 
 import (
 	"context"
-	"net"
 	"testing"
+
+	"github.com/codefly-dev/core/internal/grpctest"
 
 	solutionv1 "github.com/codefly-dev/core/generated/go/codefly/services/solution/v1"
 	"github.com/codefly-dev/core/solution"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -105,26 +104,15 @@ func (s *recordingSolutionServer) Package(context.Context, *solutionv1.PackageRe
 // wire with a message that names the remedy.
 func TestEnforcingClientInterceptorDefaultsToLeastPrivilege(t *testing.T) {
 	server := &recordingSolutionServer{handled: map[string]int{}}
-	listener := bufconn.Listen(1 << 20)
 	grpcServer := grpc.NewServer()
 	solutionv1.RegisterSolutionServer(grpcServer, server)
-	go func() { _ = grpcServer.Serve(listener) }()
-	t.Cleanup(grpcServer.Stop)
-
-	conn, err := grpc.NewClient(
-		"passthrough:///bufconn",
-		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithChainUnaryInterceptor(solution.EnforcingClientInterceptor()),
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	conn := grpctest.Serve(t, grpcServer, grpc.WithChainUnaryInterceptor(solution.EnforcingClientInterceptor()))
 
 	client := solutionv1.NewSolutionClient(conn)
 
 	// No ceiling on the context defaults to least privilege: the read-only
 	// advertisement call is admitted and reaches the server...
-	_, err = client.GetSolutionInformation(context.Background(), &solutionv1.GetSolutionInformationRequest{})
+	_, err := client.GetSolutionInformation(context.Background(), &solutionv1.GetSolutionInformationRequest{})
 	require.NoError(t, err)
 	require.Equal(t, 1, server.handled["GetSolutionInformation"])
 
@@ -144,25 +132,14 @@ func TestEnforcingClientInterceptorDefaultsToLeastPrivilege(t *testing.T) {
 // declaring the operation it performs.
 func TestClientRequiresCeilingPerCall(t *testing.T) {
 	server := &recordingSolutionServer{handled: map[string]int{}}
-	listener := bufconn.Listen(1 << 20)
 	grpcServer := grpc.NewServer()
 	solutionv1.RegisterSolutionServer(grpcServer, server)
-	go func() { _ = grpcServer.Serve(listener) }()
-	t.Cleanup(grpcServer.Stop)
-
-	conn, err := grpc.NewClient(
-		"passthrough:///bufconn",
-		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithChainUnaryInterceptor(solution.EnforcingClientInterceptor()),
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	conn := grpctest.Serve(t, grpcServer, grpc.WithChainUnaryInterceptor(solution.EnforcingClientInterceptor()))
 
 	client := solution.NewClient(conn)
 
 	// Scaffold ceiling admits Create...
-	_, err = client.Create(context.Background(), solution.CeilingScaffold(), &solutionv1.CreateRequest{})
+	_, err := client.Create(context.Background(), solution.CeilingScaffold(), &solutionv1.CreateRequest{})
 	require.NoError(t, err)
 	require.Equal(t, 1, server.handled["Create"])
 
@@ -180,25 +157,14 @@ func TestClientRequiresCeilingPerCall(t *testing.T) {
 // reads and every RPC would dispatch unchecked.
 func TestClientEnforcesWithoutDialInterceptor(t *testing.T) {
 	server := &recordingSolutionServer{handled: map[string]int{}}
-	listener := bufconn.Listen(1 << 20)
 	grpcServer := grpc.NewServer()
 	solutionv1.RegisterSolutionServer(grpcServer, server)
-	go func() { _ = grpcServer.Serve(listener) }()
-	t.Cleanup(grpcServer.Stop)
-
-	// Deliberately no EnforcingClientInterceptor on this connection.
-	conn, err := grpc.NewClient(
-		"passthrough:///bufconn",
-		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	conn := grpctest.Serve(t, grpcServer)
 
 	client := solution.NewClient(conn)
 
 	// Scaffold ceiling admits Create — it reaches the server.
-	_, err = client.Create(context.Background(), solution.CeilingScaffold(), &solutionv1.CreateRequest{})
+	_, err := client.Create(context.Background(), solution.CeilingScaffold(), &solutionv1.CreateRequest{})
 	require.NoError(t, err)
 	require.Equal(t, 1, server.handled["Create"])
 

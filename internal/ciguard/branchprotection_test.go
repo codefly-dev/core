@@ -697,7 +697,7 @@ jobs:
 // taken OUT of `needs` and given an `if:` that keeps it off pull requests --
 // the required set would not move, and the gate would have stopped running.
 // Shrinking this list is a decision a reviewer sees here, not a side effect.
-var buildStandsFor = []string{"test", "coverage", "cgo-free", "darwin", "govulncheck", "contracts"}
+var buildStandsFor = []string{"test", "coverage", "cgo-free", "darwin", "govulncheck", "contracts", "networking"}
 
 func TestBuildStandsForEveryGate(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "go.yml"))

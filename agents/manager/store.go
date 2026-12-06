@@ -43,19 +43,19 @@ type AgentStore interface {
 //
 // Push example:
 //
-//	oras push localhost:5111/agents/codefly.dev/go-generic:0.0.1 \
+//	oras push "$AGENT_REGISTRY"/agents/codefly.dev/go-generic:0.0.1 \
 //	  service-go-generic:application/octet-stream
 //
 // The store uses the OCI distribution spec via plain HTTP calls (no oras CLI needed).
 // For simplicity, we use the Docker Registry HTTP API V2.
 type OCIStore struct {
-	registry string // e.g. "localhost:5111", "ghcr.io/codefly-dev"
+	registry string // e.g. "registry.example", "ghcr.io/codefly-dev"
 	scheme   string // "http" or "https"
 	logger   *slog.Logger
 }
 
 // NewOCIStore creates a store backed by an OCI registry.
-// The registry should be the base URL without scheme (e.g., "localhost:5111").
+// The registry should be the base URL without scheme (e.g., "registry.example").
 // Use "http" scheme for local k3d registries, "https" for production.
 func NewOCIStore(registry, scheme string, logger *slog.Logger) *OCIStore {
 	if scheme == "" {
@@ -71,7 +71,7 @@ func NewOCIStore(registry, scheme string, logger *slog.Logger) *OCIStore {
 // NewOCIStoreFromEnv creates an OCIStore from the AGENT_REGISTRY env var.
 // Returns nil if AGENT_REGISTRY is not set.
 //
-// Format: AGENT_REGISTRY=localhost:5111 (local k3d)
+// Format: AGENT_REGISTRY=<registry-host>:<published-port> (local k3d)
 //
 //	AGENT_REGISTRY=ghcr.io/codefly-dev (production)
 func NewOCIStoreFromEnv(logger *slog.Logger) *OCIStore {

@@ -109,7 +109,7 @@ Registry cache clean runner (next)
 coverage, `govulncheck`, and the version/tag, CGO-free and Darwin guards. It is
 the check #447 was red on. Since that work moved into parallel jobs (`Test
 (shard 1..6)`, `Coverage`, `CGO-free surface`, `Darwin surface`,
-`govulncheck`, `Contract guards`), `Build` is an aggregator: `if: always()`, so
+`govulncheck`, `Contract guards`, `networking`), `Build` is an aggregator: `if: always()`, so
 it is never skipped, and one step that fails unless every job it needs
 succeeded. Those jobs are therefore not required by name — requiring `Build`
 requires them, and the ruleset does not have to track the shard count.
@@ -120,6 +120,12 @@ pinned pnpm toolchain. `Companion version` (`companion-version.yml`) refuses a
 change to a companion's image inputs that keeps its version, so a published tag
 never names two images. The other four are `build-cache.yml`'s registry
 cache-conformance matrix.
+
+The networking job runs the pinned SDK netguard against the tracked Core tree.
+Use the shared gRPC test transport for generated clients in fixtures. Review
+each exception in `scripts/networking.allow` against its owning transport,
+protocol, documentation, or test vector. The guard also rejects entries
+that no longer match.
 
 All eight qualify on the same three grounds, which are what make a required check
 safe rather than merely desirable:

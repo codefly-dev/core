@@ -2,15 +2,15 @@ package grpcconfig
 
 import (
 	"context"
-	"net"
 	"strings"
 	"testing"
+
+	"github.com/codefly-dev/core/internal/grpctest"
 
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	toolingv1 "github.com/codefly-dev/core/generated/go/codefly/services/tooling/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 )
 
@@ -48,28 +48,8 @@ func TestTypedMessageEnvelopeFailsClosedAboveLimit(t *testing.T) {
 
 func startEnvelopeTooling(t *testing.T, maxBytes, payloadBytes int) toolingv1.ToolingClient {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
 	server := grpc.NewServer(typedMessageServerOptions(maxBytes)...)
 	toolingv1.RegisterToolingServer(server, envelopeToolingServer{payloadBytes: payloadBytes})
-	go func() {
-		_ = server.Serve(listener)
-	}()
-	t.Cleanup(func() {
-		server.Stop()
-		_ = listener.Close()
-	})
-
-	connection, err := grpc.NewClient(
-		"passthrough:///"+listener.Addr().String(),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		typedMessageClientDialOption(maxBytes),
-	)
-	if err != nil {
-		t.Fatalf("create gRPC client: %v", err)
-	}
-	t.Cleanup(func() { _ = connection.Close() })
+	connection := grpctest.Serve(t, server, typedMessageClientDialOption(maxBytes))
 	return toolingv1.NewToolingClient(connection)
 }

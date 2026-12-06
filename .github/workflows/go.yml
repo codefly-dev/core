@@ -500,6 +500,32 @@ jobs:
           path: ~/go/pkg/mod
           key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}
 
+  networking:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: caller
+          persist-credentials: false
+      - name: Check out networking lint
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: codefly-dev/sdk-go
+          ref: b2709f78ad52ce4341348b67de6482811b918b0f # endpoint and raw transport checks
+          path: sdk
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: sdk/go.mod
+          cache-dependency-path: sdk/go.sum
+      - name: Check networking in the caller
+        working-directory: sdk
+        env:
+          GOWORK: 'off'
+        run: go run -mod=readonly ./cmd/netguard ../caller
+
   contracts:
     name: Contract guards
     runs-on: ubuntu-latest
@@ -575,7 +601,7 @@ jobs:
   # It checks nothing out and holds no permission: it reads `needs` alone.
   build:
     name: Build
-    needs: [test, coverage, cgo-free, darwin, govulncheck, contracts]
+    needs: [test, coverage, cgo-free, darwin, govulncheck, contracts, networking]
     if: always()
     runs-on: ubuntu-latest
     permissions: {}
