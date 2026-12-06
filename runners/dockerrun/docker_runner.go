@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -71,6 +72,7 @@ type DockerEnvironment struct {
 	mounts       []mount.Mount
 	envs         []*resources.EnvironmentVariable
 	portMappings []*DockerPortMapping
+	peerGateways map[uint16]netip.Addr
 	dockerSocket bool
 	publicPorts  bool
 
@@ -478,7 +480,8 @@ type containerRuntimeFingerprint struct {
 	PortBindings []containerPortBindingFingerprint `json:"port_bindings"`
 	Ephemeral    bool                              `json:"ephemeral"`
 
-	DisposableStorage bool `json:"disposableStorage,omitempty"`
+	ExtraHosts        []string `json:"extra_hosts,omitempty"`
+	DisposableStorage bool     `json:"disposableStorage,omitempty"`
 }
 
 func containerConfigFingerprint(containerConfig *container.Config, hostConfig *container.HostConfig) (string, error) {
@@ -523,6 +526,7 @@ func containerConfigFingerprint(containerConfig *container.Config, hostConfig *c
 		ExposedPorts: exposedPorts,
 		Mounts:       append([]mount.Mount(nil), hostConfig.Mounts...),
 		PortBindings: portBindings,
+		ExtraHosts:   slices.Clone(hostConfig.ExtraHosts),
 		Ephemeral:    containerConfig.Labels[LabelCodeflyEphemeral] == "true",
 
 		DisposableStorage: containerConfig.Labels[labelDisposableStorage] == labelTrue,
@@ -678,7 +682,7 @@ func (docker *DockerEnvironment) createHostConfig(_ context.Context) *container.
 	}
 
 	if runtime.GOOS == "linux" {
-		hostConfig.ExtraHosts = []string{"host.docker.internal:172.17.0.1"}
+		hostConfig.ExtraHosts = []string{"host.docker.internal:host-gateway"}
 	}
 
 	return hostConfig
@@ -1060,6 +1064,7 @@ func hostIPString(addr netip.Addr) string {
 func (docker *DockerEnvironment) portBindings() network.PortMap {
 	docker.mu.Lock()
 	mappings := append([]*DockerPortMapping(nil), docker.portMappings...)
+	peerGateways := maps.Clone(docker.peerGateways)
 	hostIP := netip.AddrFrom4([4]byte{127, 0, 0, 1})
 	if docker.publicPorts {
 		hostIP = netip.IPv4Unspecified()
@@ -1073,6 +1078,12 @@ func (docker *DockerEnvironment) portBindings() network.PortMap {
 				HostIP:   hostIP,
 				HostPort: fmt.Sprintf("%d", portMapping.Host),
 			},
+		}
+		if gateway := peerGateways[portMapping.Container]; gateway.IsValid() && !hostIP.IsUnspecified() {
+			portMap[port] = append(portMap[port], network.PortBinding{
+				HostIP:   gateway,
+				HostPort: fmt.Sprint(portMapping.Host),
+			})
 		}
 	}
 	return portMap
@@ -2062,6 +2073,41 @@ func (docker *DockerEnvironment) WithPortMapping(ctx context.Context, local uint
 		Host:      local,
 		Container: container,
 	})
+}
+
+// WithPeerPortMapping publishes a service with both native and container
+// access. Desktop forwards the host alias to loopback. On Linux the daemon
+// binds the same port to loopback and its private bridge gateway.
+func (docker *DockerEnvironment) WithPeerPortMapping(ctx context.Context, local, container uint16) error {
+	if runtime.GOOS != "linux" {
+		docker.WithPortMapping(ctx, local, container)
+		return nil
+	}
+	result, err := docker.client.NetworkInspect(ctx, "bridge", client.NetworkInspectOptions{})
+	if err != nil {
+		return fmt.Errorf("resolve Docker peer gateway: %w", err)
+	}
+	gateway, err := privateBridgeGateway(result.Network.IPAM.Config)
+	if err != nil {
+		return err
+	}
+	docker.mu.Lock()
+	defer docker.mu.Unlock()
+	if docker.peerGateways == nil {
+		docker.peerGateways = make(map[uint16]netip.Addr)
+	}
+	docker.peerGateways[container] = gateway
+	docker.portMappings = append(docker.portMappings, &DockerPortMapping{Host: local, Container: container})
+	return nil
+}
+
+func privateBridgeGateway(configs []network.IPAMConfig) (netip.Addr, error) {
+	for _, config := range configs {
+		if gateway := config.Gateway; gateway.Is4() && gateway.IsPrivate() && config.Subnet.Contains(gateway) {
+			return gateway, nil
+		}
+	}
+	return netip.Addr{}, fmt.Errorf("Docker's default bridge has no private IPv4 gateway for container access")
 }
 
 func Forward(ctx context.Context, reader io.Reader, writer io.Writer) {

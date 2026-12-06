@@ -23,11 +23,13 @@ require (
 	github.com/cyphar/filepath-securejoin v0.7.0
 	github.com/dekobon/tree-sitter-groovy v0.6.0
 	github.com/distribution/reference v0.6.0
+	github.com/evanw/esbuild v0.25.12
 	github.com/fatih/color v1.19.0
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/go-git/go-git/v5 v5.19.3
 	github.com/go-openapi/loads v0.25.4
 	github.com/go-openapi/spec v1.0.1
+	github.com/go-sourcemap/sourcemap v2.1.4+incompatible
 	github.com/gofrs/flock v0.13.2
 	github.com/google/go-cmp v0.7.0
 	github.com/google/go-github/v89 v89.0.0
