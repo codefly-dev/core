@@ -119,6 +119,8 @@ type Option struct {
 	// the session names co-roots: the CLI reads the first service named as the
 	// origin and the rest as its co-roots.
 	origin string
+	// An explicit timeout also sets the readiness budget of a CLI we launch.
+	timeoutSet bool
 }
 
 type OptionFunc func(*Option)
@@ -132,6 +134,7 @@ func WithDebug() OptionFunc {
 func WithTimeout(timeout time.Duration) OptionFunc {
 	return func(o *Option) {
 		o.Timeout = timeout
+		o.timeoutSet = true
 	}
 }
 
@@ -829,6 +832,9 @@ func dependencyCommandArguments(opt *Option, scope string) []string {
 		args = append(args, opt.origin)
 	}
 	args = append(args, opt.CoRoots...)
+	if opt.timeoutSet && opt.Timeout > 0 {
+		args = append(args, "--readiness-timeout", opt.Timeout.String())
+	}
 	if opt.Debug {
 		args = append(args, "-d")
 	}

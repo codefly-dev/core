@@ -170,6 +170,10 @@ if errors.As(err, &overrun) {
 }
 ```
 
+An explicit positive `WithTimeout` also sets the readiness deadline for a newly
+launched `codefly run service`. Omitting the option preserves the CLI's default.
+Attaching to a running stack leaves its original startup deadline in place.
+
 A dependency the flow declares it cannot start is not a timeout, and waiting
 out the budget cannot change that verdict. `WaitForReady` returns a
 `*sdk.ReadinessFailure` as soon as one is reported, so a suite fails in seconds

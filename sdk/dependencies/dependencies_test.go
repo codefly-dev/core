@@ -195,6 +195,47 @@ func TestWithDependencies_ReturnsWhenCLIExitsBeforeReady(t *testing.T) {
 	}
 }
 
+// Exercise the real launch boundary: the SDK and the CLI each enforce a
+// readiness deadline, and an explicit budget must reach both.
+func TestWithDependenciesCLIReadinessTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts []OptionFunc
+		want string
+	}{
+		{name: "CLI default"},
+		{name: "explicit cold composition budget", opts: []OptionFunc{WithTimeout(12 * time.Minute)}, want: "12m0s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			binary := filepath.Join(dir, "codefly")
+			argsFile := filepath.Join(dir, "argv")
+			t.Setenv("CODEFLY_TEST_ARG_FILE", argsFile)
+			script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CODEFLY_TEST_ARG_FILE\"\nexit 1\n"
+			if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			_, err := WithDependencies(t.Context(), append(tc.opts, WithCodeflyBinary(binary))...)
+			if err == nil {
+				t.Fatal("expected the recording CLI to exit before readiness")
+			}
+			data, err := os.ReadFile(argsFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := strings.Fields(string(data))
+			index := slices.Index(args, "--readiness-timeout")
+			if tc.want == "" {
+				if index >= 0 {
+					t.Fatalf("unexpected timeout in argv: %v", args)
+				}
+			} else if index < 0 || index+1 >= len(args) || args[index+1] != tc.want {
+				t.Fatalf("argv %v, want --readiness-timeout %s", args, tc.want)
+			}
+		})
+	}
+}
+
 func TestWithDependenciesUsesPinnedCodeflyBinary(t *testing.T) {
 	dir := t.TempDir()
 	selectedPath := filepath.Join(dir, "selected-codefly")
