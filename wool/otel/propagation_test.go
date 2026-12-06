@@ -2,9 +2,10 @@ package otel_test
 
 import (
 	"context"
-	"net"
 	"testing"
 	"time"
+
+	"github.com/codefly-dev/core/internal/grpctest"
 
 	wooltel "github.com/codefly-dev/core/wool/otel"
 	"github.com/stretchr/testify/require"
@@ -12,7 +13,6 @@ import (
 	"go.opentelemetry.io/otel/baggage"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
@@ -36,16 +36,10 @@ type observedCall struct {
 // instrumentedRoundTrip makes one RPC from an instrumented client to an
 // instrumented server and reports what the server observed. ctx is the caller's,
 // carrying whatever it wants propagated.
-//
-// Loopback TCP rather than a Unix socket: a temp-dir socket path exceeds
-// sun_path's 104-byte limit on Darwin once the test name is in it.
 func instrumentedRoundTrip(t *testing.T, ctx context.Context) observedCall {
 	t.Helper()
 
 	var observed observedCall
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-
 	server := grpc.NewServer(wooltel.GRPCServerOptions()...)
 	healthpb.RegisterHealthServer(server, &recordingHealth{
 		Server: health.NewServer(),
@@ -55,22 +49,11 @@ func instrumentedRoundTrip(t *testing.T, ctx context.Context) observedCall {
 			observed.baggage = baggage.FromContext(served)
 		},
 	})
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(server.Stop)
-
-	conn, err := grpc.NewClient(
-		listener.Addr().String(),
-		append(
-			[]grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())},
-			wooltel.GRPCDialOptions()...,
-		)...,
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	conn := grpctest.Serve(t, server, wooltel.GRPCDialOptions()...)
 
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	_, err = healthpb.NewHealthClient(conn).Check(call, &healthpb.HealthCheckRequest{})
+	_, err := healthpb.NewHealthClient(conn).Check(call, &healthpb.HealthCheckRequest{})
 	require.NoError(t, err)
 
 	return observed

@@ -121,6 +121,12 @@ change to a companion's image inputs that keeps its version, so a published tag
 never names two images. The other four are `build-cache.yml`'s registry
 cache-conformance matrix.
 
+The networking job runs the pinned SDK netguard against the tracked Core tree.
+Use the shared gRPC test transport for generated clients in fixtures. Review
+each exception in `scripts/networking.allow` against its owning transport,
+protocol, documentation, or test vector. The guard also rejects entries
+that no longer match.
+
 All eight qualify on the same three grounds, which are what make a required check
 safe rather than merely desirable:
 

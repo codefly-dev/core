@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,9 +13,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/test/bufconn"
 
+	agenttesting "github.com/codefly-dev/core/agents/testing"
 	toolboxv1 "github.com/codefly-dev/core/generated/go/codefly/services/toolbox/v1"
 	"github.com/codefly-dev/core/internal/testgit"
 	"github.com/codefly-dev/core/toolbox/git"
@@ -56,20 +54,9 @@ func (g *gitErr) Error() string {
 // transcoder-only tests.
 func startInProcessGitToolbox(t *testing.T, workspace string) toolboxv1.ToolboxClient {
 	t.Helper()
-	listener := bufconn.Listen(1 << 20)
-	srv := grpc.NewServer()
-	toolboxv1.RegisterToolboxServer(srv, git.New(workspace, "mcp-test"))
-	go func() { _ = srv.Serve(listener) }()
-	t.Cleanup(srv.Stop)
-
-	conn, err := grpc.NewClient("passthrough:bufnet",
-		grpc.WithContextDialer(func(_ context.Context, _ string) (net.Conn, error) {
-			return listener.Dial()
-		}),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	conn := agenttesting.GRPCConnection(t, func(server grpc.ServiceRegistrar) {
+		toolboxv1.RegisterToolboxServer(server, git.New(workspace, "mcp-test"))
+	})
 	return toolboxv1.NewToolboxClient(conn)
 }
 

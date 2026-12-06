@@ -2,16 +2,16 @@ package services
 
 import (
 	"context"
-	"net"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/codefly-dev/core/internal/grpctest"
 
 	builderv1 "github.com/codefly-dev/core/generated/go/codefly/services/builder/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 )
 
@@ -107,17 +107,11 @@ func TestBuildxSelectionRequiresExecutorAcknowledgementOverGRPC(t *testing.T) {
 				DefaultBuilder: NewDefaultBuilder(wrapper),
 				capabilities:   &builderv1.BuildCapabilitiesResponse{BuildxSelection: true},
 			})
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			require.NoError(t, err)
-			go func() { _ = server.Serve(listener) }()
-			t.Cleanup(server.Stop)
-			conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, conn.Close()) })
+			conn := grpctest.Serve(t, server)
 			client := NewBuilderAgentClient(conn)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			_, err = client.Build(ctx, &builderv1.BuildRequest{})
+			_, err := client.Build(ctx, &builderv1.BuildRequest{})
 			require.NoError(t, err)
 			request := &builderv1.BuildRequest{BuildContext: &builderv1.BuildContext{Kind: &builderv1.BuildContext_DockerBuildContext{DockerBuildContext: &builderv1.DockerBuildContext{BuildxBuilder: "selected"}}}}
 			_, err = client.Build(ctx, request)
@@ -171,13 +165,7 @@ func TestBuildxCapabilitiesCheckedBeforeBuildOverGRPC(t *testing.T) {
 			} else {
 				builderv1.RegisterBuilderServer(server, implementation)
 			}
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			require.NoError(t, err)
-			go func() { _ = server.Serve(listener) }()
-			t.Cleanup(server.Stop)
-			conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, conn.Close()) })
+			conn := grpctest.Serve(t, server)
 			client := NewBuilderAgentClient(conn)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()

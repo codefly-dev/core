@@ -1,0 +1,196 @@
+# Exact transport operations owned by Core and upstream source fixtures.
+exclude	code/testdata/repos/go_chi_chi/**	*	Vendored upstream chi source is analysis input for code/realworld_helpers_test.go.
+transport	internal/grpctest/connection.go	google.golang.org/grpc.NewClient	Shared connection for generated clients to in-memory and handshake-published test endpoints.
+transport	network/native_grpc.go	net.Dialer.DialContext	Native RPC transport validates the published loopback mapping before connecting.
+transport	network/native_grpc.go	google.golang.org/grpc.NewClient	Native RPC transport validates the published loopback mapping before connecting.
+transport	sdk/dependencies/dependencies.go	google.golang.org/grpc.NewClient	The SDK constructs channels for generated clients from the delivered dependency and access mapping.
+transport	sdk/session/session.go	net.DialTimeout	SDK session owner probes its local Unix socket before recovering a session.
+transport	network/urlguard/urlguard.go	net.Dialer.DialContext	Outbound HTTP transport connects to the address validated by its peer policy.
+transport	readiness/readiness.go	net.Dialer.DialContext	Readiness transport probes the workload endpoint using its declared health protocol.
+transport	readiness/readiness.go	google.golang.org/grpc.NewClient	Readiness transport probes the workload endpoint using its declared health protocol.
+transport	readiness/readiness.go	net/http.NewRequestWithContext	Readiness transport probes the workload endpoint using its declared health protocol.
+transport	readiness/readiness.go	net/http.Client.Do	Readiness transport probes the workload endpoint using its declared health protocol.
+transport	readiness/http_status.go	net/http.NewRequestWithContext	HTTP readiness observer sends a bounded probe to the workload endpoint.
+transport	readiness/http_status.go	net/http.Client.Do	HTTP readiness observer sends a bounded probe to the workload endpoint.
+transport	agents/manager/loader.go	google.golang.org/grpc.NewClient	Host agent loader establishes the authenticated protocol connection using the subprocess handshake.
+transport	policy/callback.go	net.Dialer.DialContext	Policy callback transport carries its HTTP request over the configured Unix socket.
+transport	policy/callback.go	net/http.NewRequestWithContext	Policy callback transport carries its HTTP request over the configured Unix socket.
+transport	policy/callback.go	net/http.Client.Do	Policy callback transport carries its HTTP request over the configured Unix socket.
+transport	agents/manager/store.go	net/http.NewRequestWithContext	OCI store implements the registry distribution protocol at its configured registry.
+transport	agents/manager/store.go	net/http.DefaultClient.Do	OCI store implements the registry distribution protocol at its configured registry.
+transport	provider/broker/broker.go	net/http.Client.Do	Provider broker owns delivery of provider API requests.
+transport	provider/broker/request.go	net/http.NewRequestWithContext	Provider broker constructs an outbound request using the provider declaration.
+transport	companions/dap/transport.go	net.DialTimeout	Debug companion connects to the adapter using its configured DAP transport.
+transport	toolbox/linear/server.go	net/http.NewRequestWithContext	Linear toolbox implements its third-party GraphQL client.
+transport	toolbox/linear/server.go	net/http.Client.Do	Linear toolbox implements its third-party GraphQL client.
+transport	releaseupdate/github.go	net/http.NewRequestWithContext	Release updater requests metadata from the configured GitHub releases API.
+transport	releaseupdate/github.go	net/http.Client.Do	Release updater requests metadata from the configured GitHub releases API.
+transport	releaseupdate/installer.go	net/http.NewRequestWithContext	Release installer fetches the selected release asset.
+transport	releaseupdate/installer.go	net/http.Client.Do	Release installer fetches the selected release asset.
+transport	internal/corepindrift/catalog.go	net/http.NewRequestWithContext	Core pin audit reads the published version catalog from the configured Go module proxy.
+transport	internal/corepindrift/catalog.go	net/http.Client.Do	Core pin audit reads the published version catalog from the configured Go module proxy.
+transport	internal/corepindrift/reachable.go	net/http.NewRequestWithContext	Core pin audit verifies historical dependency revisions at their remote source.
+transport	internal/corepindrift/reachable.go	net/http.Client.Do	Core pin audit verifies historical dependency revisions at their remote source.
+transport	agents/manager/manager.go	net/http.RoundTripper.RoundTrip	Agent release HTTP middleware applies the release host credential policy before delegating to its transport.
+transport	toolbox/launch/cmd/network-victim-toolbox/main.go	net/http.NewRequestWithContext	Sandbox conformance fixture constructs an HTTP request to the destination supplied by the test.
+transport	toolbox/launch/cmd/network-victim-toolbox/main.go	net/http.Client.Do	Sandbox fixture observes whether the tested OS network policy admits the request.
+transport	sdk/dependencies/session_test.go	net.DialTimeout	SDK integration fixture reads the identity from the TCP endpoint its session resolved.
+transport	toolbox/session/session_test.go	net/http.NewRequestWithContext	Blocking permissions backend fixture propagates cancellation across a real HTTP exchange.
+transport	toolbox/session/session_test.go	net/http.DefaultClient.Do	Blocking permissions backend contacts the httptest server allocated for its cancellation case.
+transport	agents/manager/release_token_test.go	net/http.DefaultTransport.RoundTrip	Release authentication fixture routes every GitHub request to its local test server.
+protocol	network/port.go	1024	Named-port allocator uses the lower bound of the unprivileged port range.
+protocol	network/port.go	1030	Least aligned base that keeps all API offsets above the privileged range.
+agent	network/runtime_manager.go	16	Retry count for temporary port allocation, never used as a listener address.
+protocol	policy/callback.go	http://unix	HTTP request authority for a callback whose transport connects exclusively to the configured Unix socket.
+protocol	provider/manifest/manifest.go	80	HTTP scheme default used to validate a declared origin.
+protocol	provider/llm/manifest.go	443	Standard HTTPS port of named public LLM provider origins.
+external	releaseupdate/github.go	https://api.github.com	Public GitHub releases API default.
+external	toolbox/linear/server.go	https://api.linear.app	Public Linear API endpoint.
+doc	docs/architecture.md	*	Illustrates native versus container views of one mapped endpoint.
+doc	docs/network-model.md	*	Worked examples for the endpoint mapping and address interpolation model.
+doc	docs/sdk.md	*	SDK configuration and connection string examples.
+doc	docs/work-context.md	*	Illustrates work-context forwarding with a sample target.
+doc	docs/workspace-composition.md	*	Illustrates address selection in a workspace composition.
+
+# Explicit data vectors for configuration, rendering and protocol tests.
+agent	agents/testing/composition.go	30080	Shared manifest validation fixture: checks rejection or acceptance of submitted Kubernetes YAML without dialing it.
+agent	agents/testing/composition.go	8080	Shared manifest validation fixture: checks rejection or acceptance of submitted Kubernetes YAML without dialing it.
+agent	agents/testing/composition.go	postgresql://reader:hunter2@store:5432/app	Shared manifest validation fixture: checks rejection or acceptance of submitted Kubernetes YAML without dialing it.
+agent	agents/testing/composition.go	postgresql://reader:{{	Shared manifest validation fixture: checks rejection or acceptance of submitted Kubernetes YAML without dialing it.
+vector	agents/manager/handshake_test.go	127.0.0.1:54321	Serialized process handshake and expected parsed target.
+vector	agents/manager/release_token_test.go	https://api.github.com:8443	Credential scoping distinguishes requests to the same GitHub hostname on another port.
+vector	agents/manager/store_test.go	localhost:5111	Test injects AGENT_REGISTRY and inspects the resulting store configuration.
+vector	agents/services/deployment_test.go	redis://service	Generated configuration manifest and redaction expectations.
+vector	agents/services/restricted_configuration_template_test.go	postgresql://reader:	Restricted deployment secret-template field under validation.
+vector	agents/services/sbom/evidence_test.go	localhost:5000	Registry name and port are input to image-reference parsing, planning or identity tests.
+vector	agents/services/sbom/image_test.go	localhost:5000	Registry name and port are input to image-reference parsing, planning or identity tests.
+vector	agents/services/sbom_image_contract_test.go	localhost:1	Registry name and port are input to image-reference parsing, planning or identity tests.
+vector	agents/services/self_endpoint_test.go	http://host.docker.internal:33123	Rendered native and cluster views for the service own endpoint.
+vector	agents/services/self_endpoint_test.go	http://localhost:33123	Rendered native and cluster views for the service own endpoint.
+vector	agents/services/self_endpoint_test.go	http://service.platform-example.svc.cluster.local:8080	Rendered native and cluster views for the service own endpoint.
+vector	agents/services/self_endpoint_test.go	localhost:8080	Rendered native and cluster views for the service own endpoint.
+vector	code/editcycle_test.go	8080	Sample source text for the code editor.
+vector	configurations/local_reader_test.go	5432	Sample configuration value exercised by the loader, template or secret decoder.
+vector	configurations/manager_named_root_test.go	http://localhost:1	Synthetic competing endpoint mappings distinguish the configuration selected for a consumer.
+vector	configurations/manager_named_root_test.go	http://localhost:2	Synthetic competing endpoint mappings distinguish the configuration selected for a consumer.
+vector	configurations/manager_named_root_test.go	http://localhost:3	Synthetic competing endpoint mappings distinguish the configuration selected for a consumer.
+vector	configurations/manager_selection_test.go	http://localhost:1	Synthetic competing endpoint mappings distinguish the configuration selected for a consumer.
+vector	configurations/manager_selection_test.go	http://localhost:1111	Synthetic competing endpoint mappings distinguish the configuration selected for a consumer.
+vector	configurations/manager_selection_test.go	http://localhost:2	Synthetic competing endpoint mappings distinguish the configuration selected for a consumer.
+vector	configurations/manager_selection_test.go	http://localhost:2222	Synthetic competing endpoint mappings distinguish the configuration selected for a consumer.
+vector	configurations/manager_selection_test.go	http://localhost:3	Synthetic competing endpoint mappings distinguish the configuration selected for a consumer.
+vector	configurations/manager_selection_test.go	localhost:2222	Synthetic competing endpoint mappings distinguish the configuration selected for a consumer.
+vector	configurations/manager_test.go	http://host.docker.internal:45123	Synthetic competing endpoint mappings distinguish the configuration selected for a consumer.
+vector	configurations/manager_test.go	http://localhost:45123	Synthetic competing endpoint mappings distinguish the configuration selected for a consumer.
+vector	configurations/manager_test.go	http://sidecar.solution-edge.svc.cluster.local:8080	Synthetic competing endpoint mappings distinguish the configuration selected for a consumer.
+vector	configurations/manager_test.go	localhost:45123	Synthetic competing endpoint mappings distinguish the configuration selected for a consumer.
+vector	configurations/profile_test.go	http://localhost:45123	Distinct profile values identify which file and address the resolver selected.
+vector	configurations/profile_test.go	http://localhost:8080	Distinct profile values identify which file and address the resolver selected.
+vector	configurations/reference_check_test.go	postgresql://reader@${endpoint:absent/store/postgres}/app	Unresolved reference inside a test configuration template.
+vector	configurations/secrets_template_test.go	postgresql://x	Sample configuration value exercised by the loader, template or secret decoder.
+vector	configurations/secrets_test.go	postgres://user:pass@host/db	Sample configuration value exercised by the loader, template or secret decoder.
+vector	configurations/secrets_test.go	postgres://user:pass@localhost:5432/db	Sample configuration value exercised by the loader, template or secret decoder.
+vector	configurations/testdata/flat/services/svc/dns/local/dns.codefly.yaml	8080	Sample configuration value exercised by the loader, template or secret decoder.
+vector	configurations/testdata/flat/services/svc2/dns/local/dns.codefly.yaml	8080	Sample configuration value exercised by the loader, template or secret decoder.
+vector	configurations/testdata/module/modules/mod/services/svc/dns/local/dns.codefly.yaml	8080	Sample configuration value exercised by the loader, template or secret decoder.
+vector	configurations/testdata/module/modules/mod/services/svc2/dns/local/dns.codefly.yaml	8080	Sample configuration value exercised by the loader, template or secret decoder.
+vector	configurations/testdata/secrets/configurations/local/plain.secret.env	postgres://user:pass@localhost:5432/db	Sample configuration value exercised by the loader, template or secret decoder.
+vector	executionplan/plan_test.go	postgres://user:hunter2@localhost:5432	Sensitive plan input tests redaction of the serialized result.
+vector	internal/sensitive/sensitive_test.go	http://127.0.0.1:8200	Test checks an ordinary network address survives selective redaction.
+vector	internal/testenv/testenv_test.go	localhost:1	Injected carrier verifies clearing the test environment.
+vector	network/native_grpc_test.go	localhost:443	Invalid and nonlocal input cases verify the native transport refuses before dialing.
+vector	network/runtime_manager_test.go	443	Explicit endpoint mappings exercise address calculation and access selection.
+vector	network/runtime_manager_test.go	5432	Explicit endpoint mappings exercise address calculation and access selection.
+vector	network/runtime_manager_test.go	http://localhost:8081	Explicit endpoint mappings exercise address calculation and access selection.
+vector	network/runtime_manager_test.go	https://host.docker.internal:8443	Explicit endpoint mappings exercise address calculation and access selection.
+vector	network/runtime_manager_test.go	https://localhost:8443	Explicit endpoint mappings exercise address calculation and access selection.
+vector	network/urlguard/fuzz_test.go	https://API.Example.com.:8443	Origin parsing, comparison and normalization input.
+vector	network/urlguard/urlguard_test.go	443	Origin parsing, comparison and normalization input.
+vector	network/urlguard/urlguard_test.go	80	Origin parsing, comparison and normalization input.
+vector	network/urlguard/urlguard_test.go	8443	Origin parsing, comparison and normalization input.
+vector	network/urlguard/urlguard_test.go	http://127.0.0.1:9	Origin parsing, comparison and normalization input.
+vector	network/urlguard/urlguard_test.go	https://api.stripe.com:8443	Origin parsing, comparison and normalization input.
+vector	provider/broker/harness_test.go	8080	Declared provider origin for broker tests; fixture transport points at a test listener.
+vector	provider/broker/review_fixes_test.go	443	Declared provider origin for broker tests; fixture transport points at a test listener.
+vector	provider/canonical/canonical_test.go	443	Public origin is an input to canonical provider identity.
+vector	provider/cassette/cassette_test.go	443	Declared origin is part of cassette identity.
+vector	provider/configuration/registry_test.go	https://eu.i.posthog.com:443	Known provider endpoint is registry input.
+vector	provider/credentials/credentials_test.go	443	Origin is the scope checked when credentials are injected into a request object.
+vector	provider/llm/harness_test.go	8080	Fixture provider declares this origin; client transport connects to its own listener.
+vector	releaseupdate/github_test.go	https://example.com	Synthetic release asset URL for metadata and credential handling tests.
+vector	resources/configuration_template_delivery_test.go	postgresql://reader:	Synthetic configuration data and expected rendered carriers.
+vector	resources/configuration_template_delivery_test.go	postgresql://reader:p%40ss%2Fw%3Ard@store:5432/app	Synthetic configuration data and expected rendered carriers.
+vector	resources/configuration_template_test.go	postgresql://reader:	Synthetic configuration data and expected rendered carriers.
+vector	resources/configuration_test.go	http://localhost:8080	Synthetic configuration data and expected rendered carriers.
+vector	resources/endpoint_carrier_test.go	http://back-end.platform-example.svc.cluster.local:8080	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_carrier_test.go	http://records.producer.svc.cluster.local:8080	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_carrier_test.go	localhost:1	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_carrier_test.go	localhost:8080	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_carrier_test.go	localhost:8081	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_carrier_test.go	localhost:9090	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_interpolation_template_test.go	postgresql://reader:	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_interpolation_template_test.go	postgresql://reader:hunter2@store.svc:5432/app	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_interpolation_test.go	host.docker.internal:1234	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_interpolation_test.go	http://host.docker.internal:1234	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_interpolation_test.go	http://literal:8080	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_interpolation_test.go	http://localhost:1234	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_interpolation_test.go	https://static.example.com	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_interpolation_test.go	postgres://${endpoint:mod/store/postgres}/db	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_omission_dominance_test.go	http://localhost:1	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_omission_dominance_test.go	http://localhost:1111	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_omission_dominance_test.go	http://localhost:2	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_omission_dominance_test.go	http://localhost:3	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_omission_ranking_test.go	http://localhost:1	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_omission_ranking_test.go	http://localhost:1111	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_omission_ranking_test.go	http://localhost:2	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_omission_ranking_test.go	http://localhost:3	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_omission_ranking_test.go	http://localhost:8080	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_omission_ranking_test.go	http://localhost:9090	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_omission_ranking_test.go	localhost:3	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_omission_ranking_test.go	localhost:9090	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_selection_conformance_test.go	http://grpc:9090	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_selection_conformance_test.go	http://localhost:1111	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_selection_conformance_test.go	http://localhost:2222	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_selection_conformance_test.go	http://localhost:3333	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_selection_conformance_test.go	localhost:2222	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_selection_contract_test.go	http://localhost:1111	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_selection_contract_test.go	http://localhost:2222	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_selection_contract_test.go	http://localhost:8080	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_selection_contract_test.go	http://localhost:9090	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/endpoint_selection_contract_test.go	localhost:8080	Distinct endpoint candidates, interpolated values and expected selections.
+vector	resources/interface_binding_test.go	redis://redis:6379	Synthetic connection string for validating configuration contracts.
+vector	resources/interface_test.go	redis://cache:6379	Synthetic connection string for validating configuration contracts.
+vector	resources/interface_test.go	redis://other:6379	Synthetic connection string for validating configuration contracts.
+vector	resources/network_test.go	http://localhost:8080	Network address parser input.
+vector	resources/network_test.go	localhost:8080	Network address parser input.
+vector	resources/self_endpoint_test.go	http://back-end.platform-example.svc.cluster.local:8080	Expected own-endpoint address in the generated environment.
+vector	resources/self_endpoint_test.go	localhost:8080	Expected own-endpoint address in the generated environment.
+vector	resources/testdata/workspaces/flat-layout/services/svc/dns/local/dns.codefly.yaml	8080	Input workspace descriptor for layout discovery.
+vector	resources/testdata/workspaces/module-layout/modules/mod/services/svc/dns/local/dns.codefly.yaml	8080	Input workspace descriptor for layout discovery.
+vector	runnable/call_test.go	http://localhost:36201	Serialized binding or callback target exercises operation selection and validation.
+vector	runnable/call_test.go	http://localhost:36202	Serialized binding or callback target exercises operation selection and validation.
+vector	runnable/package_test.go	5432	Serialized binding or callback target exercises operation selection and validation.
+vector	runnable/package_test.go	http://127.0.0.1:41120	Serialized binding or callback target exercises operation selection and validation.
+vector	runnable/package_test.go	http://store-0.with-runnables.svc:8080	Serialized binding or callback target exercises operation selection and validation.
+vector	runnable/policy_internal_test.go	http://items-rest.owner:8080	Serialized binding or callback target exercises operation selection and validation.
+vector	runnable/prepared_test.go	http://items-connect.owner:8081	Serialized binding or callback target exercises operation selection and validation.
+vector	runnable/submit_test.go	http://127.0.0.1:41235	Serialized binding or callback target exercises operation selection and validation.
+vector	runnable/submit_test.go	http://localhost:41235	Serialized binding or callback target exercises operation selection and validation.
+vector	runners/dockerrun/docker_cache_mount_test.go	10571	Docker inspect fixture models a published host port.
+vector	sdk/dependencies/dependencies_test.go	127.0.0.1:25870	Injected endpoint carrier and expected environment projection.
+vector	sdk/dependencies/dependencies_test.go	127.0.0.1:5432	Injected endpoint carrier and expected environment projection.
+vector	sdk/dependencies/dependencies_test.go	21854	Injected endpoint carrier and expected environment projection.
+vector	sdk/dependencies/dependencies_test.go	25870	Injected endpoint carrier and expected environment projection.
+vector	sdk/dependencies/dependencies_test.go	32100	Injected endpoint carrier and expected environment projection.
+vector	sdk/dependencies/dependencies_test.go	localhost:5432	Injected endpoint carrier and expected environment projection.
+vector	sdk/dependencies/environment_judgement_test.go	localhost:19090	Injected endpoint carrier and expected environment projection.
+vector	sdk/dependencies/environment_test.go	127.0.0.1:2	Injected endpoint carrier and expected environment projection.
+vector	sessionledger/ledger_test.go	postgres://user:hunter2@localhost:5432/db	Credential-bearing synthetic sentinel verifies the ledger does not persist secret text.
+vector	standards/api_test.go	:8080	Checks standard named API port lookup.
+vector	standards/api_test.go	:9090	Checks standard named API port lookup.
+vector	tui/tui_test.go	6690	Expected rendering of a service ready event.
+vector	wool/log_test.go	postgres://user:hunter2@host/db	Sentinel for redaction in emitted log fields.
+vector	wool/otel/endpoint_url_test.go	http://collector.example.com:4317	Tests collector URL parsing and configuration precedence.
+vector	wool/otel/endpoint_url_test.go	http://host:4317	Tests collector URL parsing and configuration precedence.
+vector	wool/otel/endpoint_url_test.go	https://collector.example.com	Tests collector URL parsing and configuration precedence.
+vector	wool/otel/endpoint_url_test.go	localhost:4317	Tests collector URL parsing and configuration precedence.

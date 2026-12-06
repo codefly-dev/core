@@ -6,7 +6,7 @@
 //
 // Or call Enable() explicitly for configuration:
 //
-//	otel.Enable(otel.WithEndpoint("localhost:4317"), otel.WithServiceName("my-svc"))
+//	otel.Enable(otel.WithEndpoint(collectorAddress), otel.WithServiceName("my-svc"))
 //
 // To export over TLS, give the collector as a URL and let its scheme decide
 // the transport — "https" is TLS with the system roots, "http" is plaintext.
@@ -59,7 +59,7 @@ type config struct {
 	endpointURLFromEnvironment bool
 }
 
-// WithEndpoint sets the OTLP collector endpoint (e.g. "localhost:4317").
+// WithEndpoint sets the OTLP collector endpoint as a host and port.
 //
 // The connection is plaintext. To have the endpoint's scheme choose between
 // plaintext and TLS, use WithEndpointURL; if both are given, the last one wins.

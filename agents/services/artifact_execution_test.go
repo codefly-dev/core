@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codefly-dev/core/internal/grpctest"
+
 	"github.com/codefly-dev/core/agents/manager"
 	"github.com/codefly-dev/core/artifactexecution"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
@@ -19,7 +21,6 @@ import (
 	"github.com/codefly-dev/core/solution"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 )
 
 func TestArtifactExecutionOverIndependentProcess(t *testing.T) {
@@ -47,9 +48,7 @@ func TestArtifactExecutionOverIndependentProcess(t *testing.T) {
 			require.Eventually(t, func() bool { polled, readErr := os.ReadFile(addressFile); return readErr == nil && len(polled) != 0 }, 5*time.Second, 10*time.Millisecond)
 			address, err := os.ReadFile(addressFile)
 			require.NoError(t, err)
-			conn, err := grpc.NewClient(string(address), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithUnaryInterceptor(solution.EnforcingClientInterceptor()))
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, conn.Close()) })
+			conn := grpctest.Dial(t, string(address), grpc.WithUnaryInterceptor(solution.EnforcingClientInterceptor()))
 			builder := NewBuilderAgentClient(conn)
 			builder.ProcessInfo = &manager.ProcessInfo{ArtifactDigest: executorDigest}
 			if mode == "missing-process" {

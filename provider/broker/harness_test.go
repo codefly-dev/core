@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -344,16 +345,10 @@ func checkpoint(id, idempotencyKey string) *providerv1.ActionCheckpoint {
 // the request URL, so tests reach a loopback server through the real transport
 // path (tracing included) without depending on DNS or the manifest port.
 func dialClientFor(addr string) func(urlguard.Origin, urlguard.Resolution) *http.Client {
-	return func(_ urlguard.Origin, _ urlguard.Resolution) *http.Client {
-		return &http.Client{
-			Transport: &http.Transport{
-				Proxy: nil,
-				DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-					return (&net.Dialer{}).DialContext(ctx, network, addr)
-				},
-			},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}
+	peer := netip.MustParseAddrPort(addr)
+	return func(origin urlguard.Origin, _ urlguard.Resolution) *http.Client {
+		origin.Port = uint32(peer.Port())
+		return urlguard.Client(origin, urlguard.Resolution{IP: net.IP(peer.Addr().AsSlice())}, urlguard.DefaultDeadlines())
 	}
 }
 

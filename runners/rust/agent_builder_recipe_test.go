@@ -3,12 +3,13 @@ package rust
 import (
 	"context"
 	"embed"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/codefly-dev/core/internal/grpctest"
 
 	"github.com/codefly-dev/core/agents/services"
 	"github.com/codefly-dev/core/builders"
@@ -17,7 +18,6 @@ import (
 	"github.com/codefly-dev/core/resources"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 )
 
 // A two-file template set — Dockerfile and dockerignore — so the runner is
@@ -64,13 +64,7 @@ func newRecipeAgent(t *testing.T, ctx context.Context) *recipeAgent {
 
 	server := grpc.NewServer()
 	builderv1.RegisterBuilderServer(server, &recipeBuilder{DefaultBuilder: services.NewDefaultBuilder(wrapper), wrapper: wrapper})
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(server.Stop)
-	connection, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, connection.Close()) })
+	connection := grpctest.Serve(t, server)
 
 	return &recipeAgent{client: builderv1.NewBuilderClient(connection), service: location, output: output}
 }

@@ -3,6 +3,7 @@ package wool
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -14,11 +15,7 @@ const testWorkContext = "eyJ0eXAiOiJjb2RlZmx5LndvcmstY29udGV4dC92MSJ9.dGFzay1pZA
 
 func newRequest(t *testing.T) *http.Request {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodGet, "http://module/v1/documents/collection", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return req
+	return httptest.NewRequest(http.MethodGet, "/v1/documents/collection", nil)
 }
 
 // The generated REST ingress installs MetadataFromRequest as its grpc-gateway

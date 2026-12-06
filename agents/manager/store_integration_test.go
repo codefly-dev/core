@@ -14,12 +14,12 @@ import (
 // TestOCIStore_PullFromLocalRegistry tests pulling a real agent binary
 // from the k3d local registry.
 //
-// Requires: AGENT_REGISTRY=localhost:5111 and go-generic:0.0.1 pushed.
-// Run: AGENT_REGISTRY=localhost:5111 go test ./agents/manager/ -run TestOCIStore_Pull -v
+// Requires AGENT_REGISTRY to identify the local registry and go-generic:0.0.1 pushed.
+// Run: go test -tags integration ./agents/manager/ -run TestOCIStore_Pull -v
 func TestOCIStore_PullFromLocalRegistry(t *testing.T) {
 	registry := os.Getenv("AGENT_REGISTRY")
 	if registry == "" {
-		t.Fatal("AGENT_REGISTRY not set — required for the OCI integration test (e.g. localhost:5111)")
+		t.Fatal("AGENT_REGISTRY not set — required for the OCI integration test")
 	}
 
 	ctx := context.Background()

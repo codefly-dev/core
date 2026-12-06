@@ -2,6 +2,7 @@ package credentials_test
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -52,9 +53,7 @@ func baseUse() credentials.Use {
 
 func newRequest(t *testing.T) *http.Request {
 	t.Helper()
-	request, err := http.NewRequest(http.MethodPost, "https://api.stripe.com/v1/x", nil)
-	require.NoError(t, err)
-	return request
+	return httptest.NewRequest(http.MethodPost, "https://api.stripe.com/v1/x", nil)
 }
 
 func TestMint_ReturnsOpaqueHandleNoSecret(t *testing.T) {

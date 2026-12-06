@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codefly-dev/core/internal/grpctest"
+
 	runtimev1 "github.com/codefly-dev/core/generated/go/codefly/services/runtime/v1"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -90,11 +90,7 @@ func killRunOfAStoreAgent(t *testing.T, environment ...string) orphanedStore {
 		}
 	})
 	endpoint := readHandshakeEndpoint(t, stdout, stderr)
-	conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		t.Fatalf("dial %s: %v", endpoint, err)
-	}
-	defer conn.Close()
+	conn := grpctest.Dial(t, endpoint)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	ctx = metadata.AppendToOutgoingContext(ctx, AuthMetadataKey, token)

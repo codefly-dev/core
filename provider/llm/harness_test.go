@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -108,15 +109,10 @@ func fakeDigest(seed string) string {
 // dialClientFor dials addr regardless of the request URL so tests reach a
 // loopback server through the real transport without depending on DNS.
 func dialClientFor(addr string) func(urlguard.Origin, urlguard.Resolution) *http.Client {
-	return func(urlguard.Origin, urlguard.Resolution) *http.Client {
-		return &http.Client{
-			Transport: &http.Transport{
-				DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-					return (&net.Dialer{}).DialContext(ctx, network, addr)
-				},
-			},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}
+	peer := netip.MustParseAddrPort(addr)
+	return func(origin urlguard.Origin, _ urlguard.Resolution) *http.Client {
+		origin.Port = uint32(peer.Port())
+		return urlguard.Client(origin, urlguard.Resolution{IP: net.IP(peer.Addr().AsSlice())}, urlguard.DefaultDeadlines())
 	}
 }
 

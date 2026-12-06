@@ -5,6 +5,8 @@ import (
 	"net"
 	"testing"
 
+	"github.com/codefly-dev/core/internal/grpctest"
+
 	agentservices "github.com/codefly-dev/core/agents/services"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	runtimev1 "github.com/codefly-dev/core/generated/go/codefly/services/runtime/v1"
@@ -12,7 +14,6 @@ import (
 	"github.com/codefly-dev/core/resources"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -34,9 +35,7 @@ func TestRuntimeInitDependencyMappingsCrossWireWithVisibilityAndSelection(t *tes
 	runtimev1.RegisterRuntimeServer(server, peer)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
-	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	conn := grpctest.Dial(t, listener.Addr().String())
 	instance := &RuntimeInstance{
 		Instance: &Instance{Workspace: &resources.Workspace{Name: "test", Modules: []*resources.ModuleReference{{Name: "consumer"}, {Name: "producer"}}}, Module: &resources.Module{Name: "consumer"}, Service: &resources.Service{
 			ServiceDependencies: []*resources.ServiceDependency{{Module: "producer", Name: "api", Endpoints: []*resources.EndpointReference{{Name: "read"}}}},

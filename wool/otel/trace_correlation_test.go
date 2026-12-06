@@ -2,11 +2,12 @@ package otel_test
 
 import (
 	"context"
-	"net"
 	"regexp"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/codefly-dev/core/internal/grpctest"
 
 	"github.com/codefly-dev/core/wool"
 	wooltel "github.com/codefly-dev/core/wool/otel"
@@ -18,7 +19,6 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
@@ -160,9 +160,6 @@ func TestALogInsideAnIncomingInstrumentedRPCCarriesTheServerSpan(t *testing.T) {
 	// Loopback TCP rather than a Unix socket: a temp-dir socket path exceeds
 	// sun_path's 104-byte limit on Darwin once the test name is in it. Still a
 	// real server, a real connection and the real stats handler.
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-
 	server := grpc.NewServer(wooltel.GRPCServerOptions()...)
 	healthpb.RegisterHealthServer(server, &recordingHealth{
 		Server: health.NewServer(),
@@ -172,16 +169,11 @@ func TestALogInsideAnIncomingInstrumentedRPCCarriesTheServerSpan(t *testing.T) {
 			wool.Get(provider.Inject(ctx)).Info("handling request")
 		},
 	})
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(server.Stop)
-
-	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	conn := grpctest.Serve(t, server)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, err = healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
+	_, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
 	require.NoError(t, err)
 
 	require.True(t, observed.IsValid(), "the instrumentation must have started a server span")

@@ -4,17 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"net"
 	"reflect"
 	"strings"
 	"testing"
 
+	agenttesting "github.com/codefly-dev/core/agents/testing"
 	agent "github.com/codefly-dev/core/generated/go/codefly/services/agent/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
@@ -315,16 +313,9 @@ func (s *wireAgent) GetEffectiveInputs(context.Context, *agent.GetEffectiveInput
 }
 func wireClient(t *testing.T, s agent.AgentServer) agent.AgentClient {
 	t.Helper()
-	listener := bufconn.Listen(1 << 20)
-	server := grpc.NewServer()
-	agent.RegisterAgentServer(server, s)
-	go server.Serve(listener)
-	t.Cleanup(server.Stop)
-	conn, err := grpc.NewClient("passthrough:///agent", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { conn.Close() })
+	conn := agenttesting.GRPCConnection(t, func(server grpc.ServiceRegistrar) {
+		agent.RegisterAgentServer(server, s)
+	})
 	return agent.NewAgentClient(conn)
 }
 func TestWireVersionConformance(t *testing.T) {

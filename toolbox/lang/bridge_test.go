@@ -2,14 +2,12 @@ package lang_test
 
 import (
 	"context"
-	"net"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/test/bufconn"
 
+	agenttesting "github.com/codefly-dev/core/agents/testing"
 	basev1 "github.com/codefly-dev/core/generated/go/codefly/base/v1"
 	toolboxv1 "github.com/codefly-dev/core/generated/go/codefly/services/toolbox/v1"
 	toolingv1 "github.com/codefly-dev/core/generated/go/codefly/services/tooling/v1"
@@ -49,22 +47,9 @@ func (fakeTooling) ApplyEdit(_ context.Context, req *toolingv1.ApplyEditRequest)
 // through the bridged Toolbox.
 func startBridgedTooling(t *testing.T, fake toolingv1.ToolingServer) (toolingv1.ToolingClient, toolboxv1.ToolboxClient) {
 	t.Helper()
-	listener := bufconn.Listen(1 << 20)
-	srv := grpc.NewServer()
-	toolboxv1.RegisterToolboxServer(srv,
-		lang.NewToolboxFromTooling("fake", "0.0.1", fake))
-	go func() { _ = srv.Serve(listener) }()
-	t.Cleanup(srv.Stop)
-
-	conn, err := grpc.NewClient("passthrough:bufnet",
-		grpc.WithContextDialer(func(_ context.Context, _ string) (net.Conn, error) {
-			return listener.Dial()
-		}),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
-
+	conn := agenttesting.GRPCConnection(t, func(server grpc.ServiceRegistrar) {
+		toolboxv1.RegisterToolboxServer(server, lang.NewToolboxFromTooling("fake", "0.0.1", fake))
+	})
 	tbClient := toolboxv1.NewToolboxClient(conn)
 	typed := lang.ToolingFromToolbox(tbClient)
 	return typed, tbClient
