@@ -157,7 +157,33 @@ func newDockerCompanion(ctx context.Context, opts CompanionOpts) (*dockerCompani
 	if err != nil {
 		return nil, err
 	}
+	if err := withHostTrust(ctx, env); err != nil {
+		return nil, err
+	}
 	return &dockerCompanion{inner: env}, nil
+}
+
+// trustReceiver is what a companion container needs to be given the host's
+// trusted certificates.
+type trustReceiver interface {
+	WithReadOnlyMount(hostPath, targetPath string)
+	WithEnvironmentVariables(ctx context.Context, envs ...*resources.EnvironmentVariable)
+}
+
+// withHostTrust gives the container the host's trusted certificates
+// (HostTrustBundle), so a download inside it trusts what the host trusts. A
+// host with none to give leaves the image's own.
+func withHostTrust(ctx context.Context, env trustReceiver) error {
+	bundle, err := HostTrustBundle(ctx)
+	if err != nil {
+		return fmt.Errorf("give the companion the host's trusted certificates: %w", err)
+	}
+	if bundle == "" {
+		return nil
+	}
+	env.WithReadOnlyMount(bundle, HostTrustTarget)
+	env.WithEnvironmentVariables(ctx, resources.Env("SSL_CERT_FILE", HostTrustTarget))
+	return nil
 }
 
 func (d *dockerCompanion) WithMount(hostPath, targetPath string) {
