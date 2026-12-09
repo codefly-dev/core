@@ -124,7 +124,7 @@ func generateClient(ctx context.Context, spec clientSpec) error {
 		return w.Wrapf(err, "cannot get companion image")
 	}
 
-	tmpDir, err := os.MkdirTemp("", "proto")
+	tmpDir, err := companion.TempDir("proto")
 	if err != nil {
 		return w.Wrapf(err, "cannot create tmp dir")
 	}
