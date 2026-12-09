@@ -441,6 +441,17 @@ jobs:
           echo "Type-checking the darwin surface: ${#pkgs[@]} packages"
           CGO_ENABLED=0 GOOS=darwin go vet -tags codefly_nosemantic "${pkgs[@]}"
 
+      - name: Companion-image test surface guard
+        # Tests tagged proto_companion_required need the proto companion image,
+        # which core alone cannot build, so CI never RUNS them (see the test
+        # job). Nothing compiled them either: a renamed helper broke them
+        # silently until someone ran them by hand. Type-check them here.
+        run: |
+          set -euo pipefail
+          pkgs=$(grep -rl --include='*_test.go' '^//go:build proto_companion_required' . | xargs -n1 dirname | sort -u)
+          echo "Type-checking the companion-image tests in:" $pkgs
+          go vet -tags proto_companion_required $pkgs
+
       - name: Save the Go module cache (main only)
         if: github.event_name == 'push' && steps.go-mod-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
