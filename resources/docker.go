@@ -3,6 +3,8 @@ package resources
 import (
 	"fmt"
 	"strings"
+
+	"github.com/distribution/reference"
 )
 
 // ImageRegistry is the registry every image codefly publishes lives in:
@@ -91,4 +93,33 @@ func ParsePinnedImage(s string) (*DockerImage, error) {
 		return nil, fmt.Errorf("image override cannot use :latest — pin a specific version (got %q)", s)
 	}
 	return &DockerImage{Name: name, Tag: tag}, nil
+}
+
+// ParseBuiltImage parses the reference of an image the CLI built and loaded for
+// a local run (InitRequest.runtime_image, runtime-init-image/v1). That handoff
+// names an image by content, so the reference must carry a sha256 digest and no
+// tag: a tag can be moved to another image after the build, and the agent would
+// then start something the run never built.
+//
+// Accepts:  "codefly-local/runtime@sha256:<64 hex>"
+// Rejects:  "" (nothing was handed over), "foo:1.2.3" (a tag), "foo" (nothing pinned)
+func ParseBuiltImage(s string) (*DockerImage, error) {
+	if s == "" {
+		return nil, fmt.Errorf("no built image was supplied")
+	}
+	parsed, err := reference.ParseNormalizedNamed(s)
+	if err != nil {
+		return nil, fmt.Errorf("invalid built image %q: %w", s, err)
+	}
+	if _, tagged := parsed.(reference.Tagged); tagged {
+		return nil, fmt.Errorf("built image must be named by digest alone, not by a tag (got %q)", s)
+	}
+	canonical, ok := parsed.(reference.Canonical)
+	if !ok {
+		return nil, fmt.Errorf("built image must be named by digest (got %q)", s)
+	}
+	if canonical.Digest().Algorithm().String() != "sha256" {
+		return nil, fmt.Errorf("built image digest must be sha256 (got %q)", s)
+	}
+	return &DockerImage{Name: reference.FamiliarName(parsed), Digest: canonical.Digest().String()}, nil
 }

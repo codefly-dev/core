@@ -1,6 +1,9 @@
 package resources
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDockerImageFullNamePrefersDigest(t *testing.T) {
 	image := &DockerImage{
@@ -41,5 +44,42 @@ func TestPublishedImageDigestWinsOverTag(t *testing.T) {
 
 	if got, want := image.FullName(), "ghcr.io/codefly-dev/proto@sha256:abcdef"; got != want {
 		t.Fatalf("FullName() = %q, want %q", got, want)
+	}
+}
+
+// A built image is handed over by content. Anything that could be repointed
+// after the build (a tag), or that pins nothing, would let a run start an image
+// it did not build, so only a bare sha256 digest reference is accepted.
+func TestParseBuiltImageAcceptsOnlyADigestReference(t *testing.T) {
+	const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	image, err := ParseBuiltImage("codefly-local/runtime@" + digest)
+	if err != nil {
+		t.Fatalf("ParseBuiltImage: %v", err)
+	}
+	if got, want := image.FullName(), "codefly-local/runtime@"+digest; got != want {
+		t.Fatalf("FullName() = %q, want %q", got, want)
+	}
+	// The CLI hands over the normalized name; it is the same image.
+	normalized, err := ParseBuiltImage("docker.io/codefly-local/runtime@" + digest)
+	if err != nil {
+		t.Fatalf("ParseBuiltImage(normalized): %v", err)
+	}
+	if got, want := normalized.FullName(), image.FullName(); got != want {
+		t.Fatalf("normalized FullName() = %q, want %q", got, want)
+	}
+
+	for _, refused := range []string{
+		"",
+		"codefly-local/runtime",
+		"codefly-local/runtime:1.2.3",
+		"codefly-local/runtime:latest",
+		"codefly-local/runtime:1.2.3@" + digest,
+		"codefly-local/runtime@sha512:" + strings.Repeat("a", 128),
+		"Not A Reference",
+	} {
+		if image, err := ParseBuiltImage(refused); err == nil {
+			t.Fatalf("ParseBuiltImage(%q) = %v, want a refusal", refused, image)
+		}
 	}
 }
