@@ -313,7 +313,7 @@ func TestTsFacadeLockfileMatchesTheRuntime(t *testing.T) {
 // neighbour — the reader then checks the wrong line, finds something plausible,
 // and moves on.
 var runbookCitations = map[string]string{
-	"Dockerfile:89": "@bufbuild/protoc-gen-es@",
+	"Dockerfile:101": "@bufbuild/protoc-gen-es@",
 	"flake.nix:51":  "protocGenEsVersion =",
 	"flake.nix:59":  "hash =",
 	"flake.nix:61":  "npmDepsHash =",
@@ -417,6 +417,54 @@ func TestCompanionBuildsWithoutRust(t *testing.T) {
 			if strings.Contains(string(data), tool) {
 				t.Errorf("%s includes removed Rust tooling %q", file, tool)
 			}
+		}
+	}
+}
+
+// protocGenConnectrpcVersion is the ConnectRPC for Python generator the
+// companion bakes. Its generated code has changed between minor versions, so it
+// moves only with the connectrpc runtime its consumers pin (python-connect's
+// scaffold pins connectrpc==<this>), and both build definitions bake the same
+// one, or the image's output depends on which builder published it.
+const protocGenConnectrpcVersion = "0.14.0"
+
+var (
+	protocGenConnectrpcDockerfilePin = regexp.MustCompile(`protoc-gen-connectrpc==([0-9]+\.[0-9]+\.[0-9]+)`)
+	protocGenConnectrpcFlakePin      = regexp.MustCompile(`protocGenConnectrpcVersion = "([0-9]+\.[0-9]+\.[0-9]+)"`)
+	connectrpcDockerfilePin          = regexp.MustCompile(`\bconnectrpc==([0-9]+\.[0-9]+\.[0-9]+)`)
+)
+
+func TestBuildDefinitionsPinTheConnectGenerator(t *testing.T) {
+	assertPinned(t, "Dockerfile", "protoc-gen-connectrpc", protocGenConnectrpcDockerfilePin, protocGenConnectrpcVersion)
+	assertPinned(t, "flake.nix", "protoc-gen-connectrpc", protocGenConnectrpcFlakePin, protocGenConnectrpcVersion)
+	// The generator imports connectrpc's codegen helpers, released in
+	// lockstep with it.
+	assertPinned(t, "Dockerfile", "connectrpc", connectrpcDockerfilePin, protocGenConnectrpcVersion)
+}
+
+// The generator is installed into a venv of its own and must reach the
+// runtime's PATH under the name a buf.gen.yaml's `local:` plugin names, in
+// both build definitions. It is installed --no-deps from pure wheels: the
+// generator never loads connectrpc's HTTP client (pyqwest), and a companion
+// that resolved it would need a native wheel for every platform it builds.
+func TestBuildDefinitionsShipTheConnectGenerator(t *testing.T) {
+	assertMentionsAll(t, "Dockerfile", []string{
+		"/venv-connect/bin/pip install --no-cache-dir --only-binary=:all: --no-deps",
+		"protobuf-py-pure==",
+		"ln -s /venv-connect/bin/protoc-gen-connectrpc /usr/local/bin/protoc-gen-connectrpc",
+		"printf '' | protoc-gen-connectrpc",
+	})
+	assertMentionsAll(t, "flake.nix", []string{
+		`writeShellScriptBin "protoc-gen-connectrpc"`,
+		"protocGenConnectrpc\n        ];",
+	})
+	for _, file := range []string{"Dockerfile", "flake.nix"} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "pyqwest==") {
+			t.Errorf("%s installs pyqwest, which the generator never imports", file)
 		}
 	}
 }
