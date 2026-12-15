@@ -93,3 +93,96 @@ func mustInspect(t *testing.T, backend *SessionBackend, id string) container.Ins
 	require.NoError(t, err)
 	return inspected
 }
+
+// A container name is the same in two checkouts of one workspace. Adoption
+// refuses the other checkout's container by its recovery scope; cleanup by
+// name used to check only the name and the owner label, so a Destroy in one
+// checkout removed what the other was running. Both named cleanups are held.
+func TestNamedCleanupLeavesAnotherCheckoutsContainerAlone(t *testing.T) {
+	backend := newBackend(t)
+	t.Setenv(recoveryscope.EnvironmentVariable, "")
+	home := t.TempDir()
+	scopeOf := func(checkout string) ContainerRecoveryScope {
+		scope, err := NewContainerRecoveryScope(home, checkout, "")
+		require.NoError(t, err)
+		return scope
+	}
+	mine, theirs := scopeOf(t.TempDir()), scopeOf(t.TempDir())
+	identity := &resources.ServiceIdentity{Module: "shop", Name: "api"}
+
+	for _, tc := range []struct {
+		name    string
+		start   func(name string) *DockerEnvironment
+		cleanup func(name string) error
+	}{
+		{name: "service image", start: func(name string) *DockerEnvironment { return serviceImageFixture(t, name, identity) },
+			cleanup: func(name string) error { return ShutdownServiceImageContainer(context.Background(), name, identity) }},
+		{name: "named", start: func(name string) *DockerEnvironment {
+			env, err := NewDockerHeadlessEnvironment(t.Context(), resources.NewDockerImage("alpine:latest"), name)
+			require.NoError(t, err)
+			env.WithCommand(gracefulWorkload("")...)
+			return env
+		}, cleanup: func(name string) error { return ShutdownNamedContainer(context.Background(), name) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := uniqueName(t)
+			require.NoError(t, SetContainerRecoveryScope(theirs))
+			running := tc.start(name)
+			t.Cleanup(func() { _ = running.Shutdown(context.Background()) })
+			require.NoError(t, running.Init(t.Context()))
+			id, err := running.ContainerID()
+			require.NoError(t, err)
+
+			require.NoError(t, SetContainerRecoveryScope(mine))
+			require.NoError(t, tc.cleanup(name))
+			require.True(t, mustInspect(t, backend, id).State.Running, "cleanup from another checkout stopped this checkout's container")
+
+			// A caller that resolved no scope cannot say what is its own.
+			t.Setenv(recoveryscope.EnvironmentVariable, "")
+			require.ErrorContains(t, tc.cleanup(name), "resolved none")
+			require.True(t, mustInspect(t, backend, id).State.Running)
+
+			require.NoError(t, SetContainerRecoveryScope(theirs))
+			require.NoError(t, tc.cleanup(name))
+			_, err = inspectContainer(t.Context(), backend.client, id)
+			require.Error(t, err, "the owning checkout's cleanup must remove its container")
+		})
+	}
+}
+
+// A deployment runs the service image on a read-only root with a writable /tmp
+// and no capabilities. Run locally on Docker's defaults, a service that writes
+// beside its binary or needs a default capability works on the developer's
+// machine and fails once delivered; the local container takes the same posture.
+func TestAServiceImageRunsUnderTheDeployedPosture(t *testing.T) {
+	backend := newBackend(t)
+	t.Setenv(recoveryscope.EnvironmentVariable, "")
+	scope, err := NewContainerRecoveryScope(t.TempDir(), t.TempDir(), "posture")
+	require.NoError(t, err)
+	require.NoError(t, SetContainerRecoveryScope(scope))
+
+	env := serviceImageFixture(t, uniqueName(t), &resources.ServiceIdentity{Module: "shop", Name: "api"})
+	t.Cleanup(func() { _ = env.Shutdown(context.Background()) })
+	require.NoError(t, env.Init(t.Context()))
+	id, err := env.ContainerID()
+	require.NoError(t, err)
+
+	host := mustInspect(t, backend, id).HostConfig
+	require.True(t, host.ReadonlyRootfs)
+	require.Equal(t, []string{"ALL"}, []string(host.CapDrop))
+	require.Contains(t, host.SecurityOpt, "no-new-privileges")
+
+	run := func(command ...string) error {
+		proc, err := env.NewProcess(command[0], command[1:]...)
+		require.NoError(t, err)
+		return proc.Run(t.Context())
+	}
+	require.Error(t, run("touch", "/written-beside-the-binary"), "the root filesystem must be read-only")
+	require.NoError(t, run("touch", "/tmp/scratch"), "/tmp must stay writable, as the deployment's emptyDir is")
+
+	// A toolchain container is not a service: it keeps a writable root.
+	toolchain, err := NewDockerHeadlessEnvironment(t.Context(), resources.NewDockerImage("alpine:latest"), uniqueName(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = toolchain.client.Close() })
+	require.False(t, toolchain.createHostConfig(t.Context()).ReadonlyRootfs)
+}

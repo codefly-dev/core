@@ -20,6 +20,7 @@ type RunProfile struct {
 
 type runProfileInventory struct {
 	services                map[string]struct{}
+	agents                  map[string]struct{}
 	servicesByName          map[string][]string
 	workspaceConfigurations map[string]struct{}
 }
@@ -52,7 +53,11 @@ func (workspace *Workspace) ResolveRunProfile(ctx context.Context, name string, 
 			return RunProfile{}, err
 		}
 	}
-	namesServices := func(layer *RuntimePreferences) bool { return layer != nil && len(layer.ByService) > 0 }
+	// A selection that names a service or an agent is checked against the
+	// composition; one that only sets a default names nothing to check.
+	namesServices := func(layer *RuntimePreferences) bool {
+		return layer != nil && (len(layer.ByService) > 0 || len(layer.ByAgent) > 0)
+	}
 	if len(combined.ExcludeDependencies) == 0 && len(combined.ExcludeWorkspaceConfigurations) == 0 &&
 		!namesServices(selected.Runtime) && !namesServices(explicit.Runtime) {
 		combined.Runtime = mergeRuntimeSelections(selected.Runtime, explicit.Runtime)
@@ -129,6 +134,7 @@ func (workspace *Workspace) loadRunProfileInventory(ctx context.Context) (*runPr
 
 	inventory := &runProfileInventory{
 		services:                make(map[string]struct{}, len(services)),
+		agents:                  make(map[string]struct{}),
 		servicesByName:          make(map[string][]string),
 		workspaceConfigurations: make(map[string]struct{}),
 	}
@@ -139,6 +145,9 @@ func (workspace *Workspace) loadRunProfileInventory(ctx context.Context) (*runPr
 		}
 		unique := identity.Unique()
 		inventory.services[unique] = struct{}{}
+		if service.Agent != nil && service.Agent.Name != "" {
+			inventory.agents[service.Agent.Name] = struct{}{}
+		}
 		inventory.servicesByName[identity.Name] = append(inventory.servicesByName[identity.Name], unique)
 		for _, configuration := range service.WorkspaceConfigurationDependencies {
 			inventory.workspaceConfigurations[configuration] = struct{}{}
@@ -192,6 +201,15 @@ func (inventory *runProfileInventory) canonicalRuntime(layer *RuntimePreferences
 		return nil, nil
 	}
 	canonical := &RuntimePreferences{Default: layer.Default, ByAgent: layer.ByAgent}
+	// An agent no service of the composition uses selects nothing. Said, not
+	// skipped: a mistyped agent name would otherwise leave every service on
+	// the context the run was launched with, and nothing would say so.
+	for _, agent := range slices.Sorted(maps.Keys(layer.ByAgent)) {
+		if _, used := inventory.agents[agent]; !used {
+			return nil, fmt.Errorf("unknown agent %q: no service of this composition uses it (agents in use: %s)",
+				agent, strings.Join(slices.Sorted(maps.Keys(inventory.agents)), ", "))
+		}
+	}
 	if len(layer.ByService) > 0 {
 		canonical.ByService = make(map[string]string, len(layer.ByService))
 	}

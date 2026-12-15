@@ -52,6 +52,10 @@ func requireLocalImage(ctx context.Context, daemon imageInspector, image *resour
 // its own image: headless, named in the image role, and bound to the service
 // so neither adoption nor cleanup can take another service's container.
 //
+// The container runs under the posture a deployment gives the same image (see
+// deployedPosture), so what only works on a writable root or with a default
+// capability fails here, on the developer's machine, and not after delivery.
+//
 // localOnly is for the image a local run built and handed over: it must already
 // be in the engine and is never pulled. An image the service's manifest names
 // is the author's choice of a registry image and is pulled when absent.
@@ -68,7 +72,7 @@ func NewServiceImageEnvironment(ctx context.Context, image *resources.DockerImag
 		_ = cli.Close()
 		return nil, w.NewError("docker daemon at %s (from %s) not reachable (%v) — is Docker Desktop / dockerd running? Try `docker info` to confirm", host.Host, host.Source, pingErr)
 	}
-	env := &DockerEnvironment{client: cli, out: w, image: image, name: ServiceImageContainerName(name)}
+	env := &DockerEnvironment{client: cli, out: w, image: image, name: ServiceImageContainerName(name), deployedPosture: true}
 	if err := env.WithServiceIdentity(identity); err != nil {
 		_ = cli.Close()
 		return nil, w.Wrap(err)
@@ -121,6 +125,9 @@ func ShutdownServiceImageContainer(ctx context.Context, name string, identity *r
 		labelOf(inspect.Config, LabelCodeflyName) != containerName ||
 		labelOf(inspect.Config, LabelCodeflyService) != key {
 		return nil
+	}
+	if mine, err := inCallersRecoveryScope(inspect.Config); err != nil || !mine {
+		return err
 	}
 	closeClient = false // Shutdown closes it.
 	env := &DockerEnvironment{client: cli, name: containerName, instance: &DockerContainerInstance{ID: inspect.ID}}

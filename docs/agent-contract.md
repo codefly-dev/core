@@ -244,9 +244,34 @@ request must not hide an invalid manifest. Image validation remains the agent's
 responsibility: refuse malformed references, implicit `latest` (a name with
 neither tag nor digest), explicit `latest` even beside a digest, and any
 non-`sha256` digest. If neither source supplies an image, the existing local
-missing-image refusal remains. Core transports the value without parsing or selecting
-images. Every deployed path leaves this field empty and retains the agent's
+missing-image refusal remains. Core's shared server transports the value
+without parsing or selecting images; an agent that adopts the handoff invokes
+the rules itself, and `runners/dockerrun` offers them so adopters cannot drift:
+`SelectRuntimeImage` (precedence) and `ParseRuntimeImage` (refusals). They live
+there and not in `resources`, which every SDK consumer links and which must
+stay free of container-runtime libraries. Every deployed path leaves this field empty and retains the agent's
 existing image resolution; absence is not permission to guess or build an image.
+
+An agent that starts the service itself from that image, rather than running
+tools inside it, creates the container with `dockerrun.NewServiceImageEnvironment`:
+
+- **Local only for the run's own build.** The supplied image must already be in
+  the engine and is never pulled; a manifest image is the author's registry
+  choice and is pulled when absent.
+- **Named and bound.** The container is named in an image role
+  (`codefly-image.<name>`) and labelled with its `module/service`. Adoption and
+  `ShutdownServiceImageContainer` both check that label and the caller's
+  recovery scope, so another service's container, or another checkout's, is
+  refused and left alone.
+- **Deployed posture.** Read-only root filesystem, writable `/tmp`, every
+  capability dropped, no privilege escalation, as a rendered deployment runs the
+  same image. CPU and memory limits are each agent's rendered values and are not
+  applied.
+- **Supervised as a process.** `Wait` and `IsRunning` speak for the container's
+  own process, so its exit revokes the agent's started status.
+
+A container an environment only found by name and was refused is never held by
+it: `Stop` and `Shutdown` after a failed `Init` remove nothing.
 
 `runtime-init-image/v1` names this optional behavior. The CLI requires it on
 the live `AgentContract` through the existing capability check when relying on

@@ -75,6 +75,14 @@ type DockerEnvironment struct {
 	peerGateways map[uint16]netip.Addr
 	dockerSocket bool
 	publicPorts  bool
+	// deployedPosture runs the container the way a rendered deployment runs a
+	// service image: a read-only root filesystem with a writable /tmp, every
+	// capability dropped and no privilege escalation. It is for a container
+	// that IS the service (NewServiceImageEnvironment); toolchain and
+	// companion containers write to their own filesystem by design. CPU and
+	// memory limits are not part of it: those are each agent's rendered
+	// values, overridden per environment, and core does not know them.
+	deployedPosture bool
 
 	instance *DockerContainerInstance
 	out      io.Writer
@@ -487,8 +495,11 @@ type containerRuntimeFingerprint struct {
 	PortBindings []containerPortBindingFingerprint `json:"port_bindings"`
 	Ephemeral    bool                              `json:"ephemeral"`
 
-	ExtraHosts        []string `json:"extra_hosts,omitempty"`
-	DisposableStorage bool     `json:"disposableStorage,omitempty"`
+	ExtraHosts []string `json:"extra_hosts,omitempty"`
+	// ReadOnlyRoot stands for the whole deployed posture, which is set as one.
+	// omitempty keeps every existing container's fingerprint unchanged.
+	ReadOnlyRoot      bool `json:"read_only_root,omitempty"`
+	DisposableStorage bool `json:"disposableStorage,omitempty"`
 }
 
 func containerConfigFingerprint(containerConfig *container.Config, hostConfig *container.HostConfig) (string, error) {
@@ -534,6 +545,7 @@ func containerConfigFingerprint(containerConfig *container.Config, hostConfig *c
 		Mounts:       append([]mount.Mount(nil), hostConfig.Mounts...),
 		PortBindings: portBindings,
 		ExtraHosts:   slices.Clone(hostConfig.ExtraHosts),
+		ReadOnlyRoot: hostConfig.ReadonlyRootfs,
 		Ephemeral:    containerConfig.Labels[LabelCodeflyEphemeral] == "true",
 
 		DisposableStorage: containerConfig.Labels[labelDisposableStorage] == labelTrue,
@@ -690,6 +702,12 @@ func (docker *DockerEnvironment) createHostConfig(_ context.Context) *container.
 
 	if runtime.GOOS == "linux" {
 		hostConfig.ExtraHosts = []string{"host.docker.internal:host-gateway"}
+	}
+	if docker.deployedPosture {
+		hostConfig.ReadonlyRootfs = true
+		hostConfig.CapDrop = []string{"ALL"}
+		hostConfig.SecurityOpt = []string{"no-new-privileges"}
+		hostConfig.Tmpfs = map[string]string{"/tmp": ""}
 	}
 
 	return hostConfig
