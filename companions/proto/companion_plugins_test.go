@@ -314,9 +314,9 @@ func TestTsFacadeLockfileMatchesTheRuntime(t *testing.T) {
 // and moves on.
 var runbookCitations = map[string]string{
 	"Dockerfile:101": "@bufbuild/protoc-gen-es@",
-	"flake.nix:51":  "protocGenEsVersion =",
-	"flake.nix:59":  "hash =",
-	"flake.nix:61":  "npmDepsHash =",
+	"flake.nix:51":   "protocGenEsVersion =",
+	"flake.nix:59":   "hash =",
+	"flake.nix:61":   "npmDepsHash =",
 }
 
 func TestRunbookCitationsPointAtWhatTheyName(t *testing.T) {
