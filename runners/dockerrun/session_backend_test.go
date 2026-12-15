@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,8 +104,13 @@ func containerExists(t *testing.T, backend *SessionBackend, id string) bool {
 
 func uniqueName(t *testing.T) string {
 	t.Helper()
-	return fmt.Sprintf("ledger-%s-%d", t.Name()[:min(len(t.Name()), 12)], time.Now().UnixNano())
+	// The clock alone is not unique: parallel subtests share a truncated name
+	// and, on a clock with microsecond resolution, can read the same instant,
+	// and two tests then create one container name.
+	return fmt.Sprintf("ledger-%s-%d-%d", t.Name()[:min(len(t.Name()), 12)], time.Now().UnixNano(), uniqueNames.Add(1))
 }
+
+var uniqueNames atomic.Uint64
 
 func TestSessionBackendStopKeepsTheContainerAndItsData(t *testing.T) {
 	backend := newBackend(t)
