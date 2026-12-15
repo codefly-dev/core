@@ -47,39 +47,62 @@ func TestPublishedImageDigestWinsOverTag(t *testing.T) {
 	}
 }
 
-// A built image is handed over by content. Anything that could be repointed
-// after the build (a tag), or that pins nothing, would let a run start an image
-// it did not build, so only a bare sha256 digest reference is accepted.
-func TestParseBuiltImageAcceptsOnlyADigestReference(t *testing.T) {
+// The handoff's refusals, as docs/agent-contract.md lists them: what could name
+// another image tomorrow (latest, implicit or explicit, even beside a digest)
+// or cannot be checked (a digest that is not sha256) never reaches a start.
+func TestParseRuntimeImageAppliesTheHandoffRefusals(t *testing.T) {
 	const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-	image, err := ParseBuiltImage("codefly-local/runtime@" + digest)
-	if err != nil {
-		t.Fatalf("ParseBuiltImage: %v", err)
-	}
-	if got, want := image.FullName(), "codefly-local/runtime@"+digest; got != want {
-		t.Fatalf("FullName() = %q, want %q", got, want)
-	}
-	// The CLI hands over the normalized name; it is the same image.
-	normalized, err := ParseBuiltImage("docker.io/codefly-local/runtime@" + digest)
-	if err != nil {
-		t.Fatalf("ParseBuiltImage(normalized): %v", err)
-	}
-	if got, want := normalized.FullName(), image.FullName(); got != want {
-		t.Fatalf("normalized FullName() = %q, want %q", got, want)
+	for reference, want := range map[string]string{
+		"codefly-local/runtime@" + digest:           "codefly-local/runtime@" + digest,
+		"docker.io/codefly-local/runtime@" + digest: "codefly-local/runtime@" + digest,
+		"registry.example.com/team/api:1.2.3":       "registry.example.com/team/api:1.2.3",
+		"api:1.2.3@" + digest:                       "api@" + digest,
+	} {
+		image, err := ParseRuntimeImage(reference)
+		if err != nil {
+			t.Fatalf("ParseRuntimeImage(%q): %v", reference, err)
+		}
+		if got := image.FullName(); got != want {
+			t.Fatalf("ParseRuntimeImage(%q).FullName() = %q, want %q", reference, got, want)
+		}
 	}
 
 	for _, refused := range []string{
 		"",
 		"codefly-local/runtime",
-		"codefly-local/runtime:1.2.3",
 		"codefly-local/runtime:latest",
-		"codefly-local/runtime:1.2.3@" + digest,
+		"codefly-local/runtime:latest@" + digest,
 		"codefly-local/runtime@sha512:" + strings.Repeat("a", 128),
 		"Not A Reference",
 	} {
-		if image, err := ParseBuiltImage(refused); err == nil {
-			t.Fatalf("ParseBuiltImage(%q) = %v, want a refusal", refused, image)
+		if image, err := ParseRuntimeImage(refused); err == nil {
+			t.Fatalf("ParseRuntimeImage(%q) = %v, want a refusal", refused, image)
 		}
+	}
+}
+
+// The manifest's image wins over the one the run supplied, and an invalid
+// manifest is refused even when the run supplied a valid image: otherwise a
+// service pinned to `:latest` would quietly start something else.
+func TestSelectRuntimeImageGivesTheManifestPrecedence(t *testing.T) {
+	const supplied = "codefly-local/runtime@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	image, fromManifest, err := SelectRuntimeImage("", supplied)
+	if err != nil || fromManifest || image.FullName() != supplied {
+		t.Fatalf("supplied alone = %v, %v, %v", image, fromManifest, err)
+	}
+	image, fromManifest, err = SelectRuntimeImage(" team/api:1.2.3 ", supplied)
+	if err != nil || !fromManifest || image.FullName() != "team/api:1.2.3" {
+		t.Fatalf("manifest beside supplied = %v, %v, %v", image, fromManifest, err)
+	}
+	if image, _, err = SelectRuntimeImage("team/api:latest", supplied); err == nil {
+		t.Fatalf("an invalid manifest was hidden by a valid supplied image: %v", image)
+	}
+	if image, _, err = SelectRuntimeImage("", "team/api"); err == nil {
+		t.Fatalf("an unpinned supplied image was accepted: %v", image)
+	}
+	if image, fromManifest, err = SelectRuntimeImage("", ""); image != nil || fromManifest || err != nil {
+		t.Fatalf("neither named = %v, %v, %v", image, fromManifest, err)
 	}
 }

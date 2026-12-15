@@ -230,16 +230,23 @@ func (docker *DockerEnvironment) GetContainer(ctx context.Context) error {
 	}()
 
 	if exists {
-		inspect, inspectErr := inspectContainer(ctx, docker.client, docker.instance.ID)
+		// Finding a container by name is not acquiring it. Until the checks
+		// below admit it, this environment holds nothing: a refusal must leave
+		// Stop and Shutdown with no ID to act on, or declining to adopt
+		// another owner's container would end with removing it.
+		discovered := docker.instance.ID
+		docker.instance = nil
+		inspect, inspectErr := inspectContainer(ctx, docker.client, discovered)
 		if inspectErr != nil {
 			return w.Wrapf(inspectErr, "cannot inspect existing container")
 		}
 		if ownershipErr := validateContainerRecoveryReuse(inspect.Config, containerConfig); ownershipErr != nil {
-			return w.Wrapf(ownershipErr, "cannot reuse container %s; recover its owner explicitly before retrying", docker.instance.ID)
+			return w.Wrapf(ownershipErr, "cannot reuse container %s; recover its owner explicitly before retrying", discovered)
 		}
 		if ownershipErr := validateContainerServiceReuse(inspect.Config.Labels, containerConfig.Labels[LabelCodeflyService]); ownershipErr != nil {
-			return w.Wrapf(ownershipErr, "cannot reuse container %s", docker.instance.ID)
+			return w.Wrapf(ownershipErr, "cannot reuse container %s", discovered)
 		}
+		docker.instance = &DockerContainerInstance{ID: discovered}
 		owned = true
 		actualFingerprint := ""
 		if inspect.Config != nil && inspect.Config.Labels != nil {

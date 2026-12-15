@@ -96,6 +96,14 @@ func TestContainerRecoveryRejectsAdoptionBeforeReuseOrReplacement(t *testing.T) 
 			if tc.reject != "" {
 				require.False(t, inspected.State.Running, "ownership rejection must precede starting the old container")
 			}
+			if tc.reject != "" {
+				// A caller cleans up after a failed start. What it was refused
+				// is not its to clean: the container must outlive both calls.
+				require.NoError(t, reuser.Stop(context.Background()))
+				require.NoError(t, reuser.Shutdown(context.Background()))
+				_, err = inspectContainer(t.Context(), backend.client, created.ID)
+				require.NoError(t, err, "cleanup after a refused adoption removed the other owner's container")
+			}
 		})
 	}
 }
