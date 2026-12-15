@@ -38,7 +38,14 @@ func TestALocalOnlyServiceImageIsNeverPulled(t *testing.T) {
 	backend := newBackend(t)
 	var inspectOnly imageInspector = backend.client
 	require.ErrorContains(t, requireLocalImage(t.Context(), inspectOnly, missing), "never pulled")
-	require.NoError(t, requireLocalImage(t.Context(), inspectOnly, resources.NewDockerImage("alpine:latest")))
+	// The positive case needs an image the engine holds, and nothing before
+	// this line put one there: fetch the fixture here, as the test's own setup,
+	// so the check below is asked about an image that is known to be local.
+	present := resources.NewDockerImage("alpine:latest")
+	fetched, err := NewDockerHeadlessEnvironment(t.Context(), present, uniqueName(t))
+	require.NoError(t, err)
+	require.NoError(t, fetched.client.Close())
+	require.NoError(t, requireLocalImage(t.Context(), inspectOnly, present))
 }
 
 // Two services can compose to one container name: shop/api's image container
