@@ -75,6 +75,14 @@ type DockerEnvironment struct {
 	peerGateways map[uint16]netip.Addr
 	dockerSocket bool
 	publicPorts  bool
+	// deployedPosture runs the container the way a rendered deployment runs a
+	// service image: a read-only root filesystem with a writable /tmp, every
+	// capability dropped and no privilege escalation. It is for a container
+	// that IS the service (NewServiceImageEnvironment); toolchain and
+	// companion containers write to their own filesystem by design. CPU and
+	// memory limits are not part of it: those are each agent's rendered
+	// values, overridden per environment, and core does not know them.
+	deployedPosture bool
 
 	instance *DockerContainerInstance
 	out      io.Writer
@@ -230,16 +238,23 @@ func (docker *DockerEnvironment) GetContainer(ctx context.Context) error {
 	}()
 
 	if exists {
-		inspect, inspectErr := inspectContainer(ctx, docker.client, docker.instance.ID)
+		// Finding a container by name is not acquiring it. Until the checks
+		// below admit it, this environment holds nothing: a refusal must leave
+		// Stop and Shutdown with no ID to act on, or declining to adopt
+		// another owner's container would end with removing it.
+		discovered := docker.instance.ID
+		docker.instance = nil
+		inspect, inspectErr := inspectContainer(ctx, docker.client, discovered)
 		if inspectErr != nil {
 			return w.Wrapf(inspectErr, "cannot inspect existing container")
 		}
 		if ownershipErr := validateContainerRecoveryReuse(inspect.Config, containerConfig); ownershipErr != nil {
-			return w.Wrapf(ownershipErr, "cannot reuse container %s; recover its owner explicitly before retrying", docker.instance.ID)
+			return w.Wrapf(ownershipErr, "cannot reuse container %s; recover its owner explicitly before retrying", discovered)
 		}
 		if ownershipErr := validateContainerServiceReuse(inspect.Config.Labels, containerConfig.Labels[LabelCodeflyService]); ownershipErr != nil {
-			return w.Wrapf(ownershipErr, "cannot reuse container %s", docker.instance.ID)
+			return w.Wrapf(ownershipErr, "cannot reuse container %s", discovered)
 		}
+		docker.instance = &DockerContainerInstance{ID: discovered}
 		owned = true
 		actualFingerprint := ""
 		if inspect.Config != nil && inspect.Config.Labels != nil {
@@ -480,8 +495,11 @@ type containerRuntimeFingerprint struct {
 	PortBindings []containerPortBindingFingerprint `json:"port_bindings"`
 	Ephemeral    bool                              `json:"ephemeral"`
 
-	ExtraHosts        []string `json:"extra_hosts,omitempty"`
-	DisposableStorage bool     `json:"disposableStorage,omitempty"`
+	ExtraHosts []string `json:"extra_hosts,omitempty"`
+	// ReadOnlyRoot stands for the whole deployed posture, which is set as one.
+	// omitempty keeps every existing container's fingerprint unchanged.
+	ReadOnlyRoot      bool `json:"read_only_root,omitempty"`
+	DisposableStorage bool `json:"disposableStorage,omitempty"`
 }
 
 func containerConfigFingerprint(containerConfig *container.Config, hostConfig *container.HostConfig) (string, error) {
@@ -527,6 +545,7 @@ func containerConfigFingerprint(containerConfig *container.Config, hostConfig *c
 		Mounts:       append([]mount.Mount(nil), hostConfig.Mounts...),
 		PortBindings: portBindings,
 		ExtraHosts:   slices.Clone(hostConfig.ExtraHosts),
+		ReadOnlyRoot: hostConfig.ReadonlyRootfs,
 		Ephemeral:    containerConfig.Labels[LabelCodeflyEphemeral] == "true",
 
 		DisposableStorage: containerConfig.Labels[labelDisposableStorage] == labelTrue,
@@ -683,6 +702,12 @@ func (docker *DockerEnvironment) createHostConfig(_ context.Context) *container.
 
 	if runtime.GOOS == "linux" {
 		hostConfig.ExtraHosts = []string{"host.docker.internal:host-gateway"}
+	}
+	if docker.deployedPosture {
+		hostConfig.ReadonlyRootfs = true
+		hostConfig.CapDrop = []string{"ALL"}
+		hostConfig.SecurityOpt = []string{"no-new-privileges"}
+		hostConfig.Tmpfs = map[string]string{"/tmp": ""}
 	}
 
 	return hostConfig

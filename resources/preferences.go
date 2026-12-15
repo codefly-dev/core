@@ -41,8 +41,9 @@ type RuntimePreferences struct {
 	// ByAgent maps an agent name (e.g. "postgres", "go-grpc") → runtime context.
 	// This is the natural rule: "all my Go services native, postgres nix".
 	ByAgent map[string]string `yaml:"by-agent,omitempty"`
-	// ByService maps a specific service name → runtime context (highest priority,
-	// for one-off overrides).
+	// ByService maps a specific service → runtime context (highest priority,
+	// for one-off overrides). The key is `module/service`, or the bare service
+	// name when no two modules share it.
 	ByService map[string]string `yaml:"by-service,omitempty"`
 }
 
@@ -66,6 +67,19 @@ func (p *UserPreferences) RuntimeContextFor(serviceName, agentName, fallback str
 	return fallback
 }
 
+// RuntimeContextForService is RuntimeContextFor for a service known by both its
+// names. by-service is read by `module/service` first and by bare name second,
+// so one file can tell two modules' services of the same name apart while a
+// file written with bare names keeps working. nil-safe.
+func (p *UserPreferences) RuntimeContextForService(unique, name, agentName, fallback string) string {
+	if p != nil && p.Runtime != nil && unique != "" {
+		if v, ok := p.Runtime.ByService[unique]; ok && v != "" {
+			return v
+		}
+	}
+	return p.RuntimeContextFor(name, agentName, fallback)
+}
+
 // LoadUserPreferences reads <workspaceDir>/preferences.codefly.yaml (the
 // gitignored, project-scoped, per-developer file). A MISSING file is not an
 // error — it returns empty preferences so every service falls back to the
@@ -82,6 +96,12 @@ func LoadUserPreferences(workspaceDir string) (*UserPreferences, error) {
 	var prefs UserPreferences
 	if err := yaml.Unmarshal(data, &prefs); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", p, err)
+	}
+	// The same shape check a run profile gets: a context nothing can run in,
+	// or an entry that names nothing, is refused here by name instead of
+	// surfacing as a start failure or, worse, as a silently ignored line.
+	if err := validateRuntimeSelection(prefs.Runtime); err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
 	}
 	return &prefs, nil
 }
