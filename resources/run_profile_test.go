@@ -219,3 +219,70 @@ func TestRunProfileDoesNotMakeAPinnedCompositionUnloadable(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, resources.ResolutionPinned, resolution.Kind)
 }
+
+// A profile names how its services run, so a team can share "these run from
+// their built image" by name instead of each developer editing a local file.
+// The service is canonicalized like an exclusion is: a bare name that resolves
+// is stored as module/service, which is the one key a run looks up.
+func TestRunProfileSelectsRuntimeContexts(t *testing.T) {
+	ctx := context.Background()
+	workspace, err := resources.LoadWorkspaceFromDir(ctx, "testdata/workspaces/run-profiles")
+	require.NoError(t, err)
+
+	built, err := workspace.ResolveRunProfile(ctx, "built", resources.RunProfile{})
+	require.NoError(t, err)
+	require.Equal(t, &resources.RuntimePreferences{
+		ByAgent:   map[string]string{"go-grpc": "container"},
+		ByService: map[string]string{"users/accounts": "container"},
+	}, built.Runtime)
+	require.Equal(t, "container", built.RuntimeContextFor("users/accounts", "python-fastapi", "native"))
+	require.Equal(t, "container", built.RuntimeContextFor("mind/api", "go-grpc", "native"))
+	require.Equal(t, "native", built.RuntimeContextFor("storage/postgres", "postgres", "native"))
+
+	// What the run itself says outranks its profile, key by key.
+	layered, err := workspace.ResolveRunProfile(ctx, "built", resources.RunProfile{Runtime: &resources.RuntimePreferences{
+		Default:   "nix",
+		ByService: map[string]string{"users/accounts": "native", "postgres": "container"},
+	}})
+	require.NoError(t, err)
+	require.Equal(t, "native", layered.RuntimeContextFor("users/accounts", "python-fastapi", "free"))
+	require.Equal(t, "container", layered.RuntimeContextFor("storage/postgres", "postgres", "free"))
+	require.Equal(t, "container", layered.RuntimeContextFor("mind/api", "go-grpc", "free"))
+	require.Equal(t, "nix", layered.RuntimeContextFor("mind/web", "nextjs", "free"))
+
+	// With no profile, the run's own selection stands alone.
+	alone, err := workspace.ResolveRunProfile(ctx, "", resources.RunProfile{Runtime: &resources.RuntimePreferences{
+		ByAgent: map[string]string{"go-grpc": "container"},
+	}})
+	require.NoError(t, err)
+	require.Equal(t, "container", alone.RuntimeContextFor("mind/api", "go-grpc", "native"))
+
+	// No selection leaves the fallback alone.
+	require.Equal(t, "native", resources.RunProfile{}.RuntimeContextFor("mind/api", "go-grpc", "native"))
+}
+
+func TestRunProfileRefusesARuntimeSelectionItCannotApply(t *testing.T) {
+	ctx := context.Background()
+	workspace, err := resources.LoadWorkspaceFromDir(ctx, "testdata/workspaces/run-profiles")
+	require.NoError(t, err)
+
+	for want, runtime := range map[string]*resources.RuntimePreferences{
+		"unknown runtime context": {ByService: map[string]string{"users/accounts": "docker"}},
+		"unknown service":         {ByService: map[string]string{"users/missing": "container"}},
+		"two runtime contexts":    {ByService: map[string]string{"accounts": "container", "users/accounts": "native"}},
+		"empty agent":             {ByAgent: map[string]string{" ": "container"}},
+	} {
+		_, err := workspace.ResolveRunProfile(ctx, "", resources.RunProfile{Runtime: runtime})
+		require.ErrorContains(t, err, want)
+	}
+
+	// A declared profile is refused at load, where the author sees it.
+	root := t.TempDir()
+	require.NoError(t, os.CopyFS(root, os.DirFS("testdata/workspaces/run-profiles")))
+	manifest := filepath.Join(root, resources.WorkspaceConfigurationName)
+	content, err := os.ReadFile(manifest)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(manifest, []byte(strings.Replace(string(content), "go-grpc: container", "go-grpc: docker", 1)), 0o600))
+	_, err = resources.LoadWorkspaceFromDir(ctx, root)
+	require.ErrorContains(t, err, `run profile "built": runtime for agent "go-grpc": unknown runtime context "docker"`)
+}

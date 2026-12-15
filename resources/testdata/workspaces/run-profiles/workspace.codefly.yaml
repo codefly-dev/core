@@ -7,6 +7,12 @@ run-profiles:
     exclude-workspace-configurations:
       - internal-auth
   saas: {}
+  built:
+    runtime:
+      by-agent:
+        go-grpc: container
+      by-service:
+        accounts: container
 modules:
   - name: mind
   - name: storage
