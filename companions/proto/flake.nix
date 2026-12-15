@@ -187,6 +187,51 @@
             '';
           };
 
+        # ConnectRPC for Python's generator (protoc-gen-connectrpc): the
+        # service base class, its ASGI/WSGI applications and the typed clients.
+        # The same four pure wheels the Dockerfile installs into /venv-connect,
+        # by URL and content hash: code generation imports these and nothing
+        # else, so connectrpc's runtime dependencies (pyqwest, a Rust HTTP
+        # client) are neither built nor checked. Pinned with the connectrpc
+        # runtime its consumers pin.
+        protocGenConnectrpcVersion = "0.14.0";
+        connectWheel = { pname, version, url, hash }:
+          pkgs.python3.pkgs.buildPythonPackage {
+            inherit pname version;
+            format = "wheel";
+            src = pkgs.fetchurl { inherit url hash; };
+            dontCheckRuntimeDeps = true;
+          };
+        connectGenerator = pkgs.python3.withPackages (_: [
+          (connectWheel {
+            pname = "protoc-gen-connectrpc";
+            version = protocGenConnectrpcVersion;
+            url = "https://files.pythonhosted.org/packages/45/10/c21e29086f447ea55e35925e8580369a42d2ab775a8f3d68c101a7716b66/protoc_gen_connectrpc-0.14.0-py3-none-any.whl";
+            hash = "sha256-fHJ/FfaQQOVLMMA9xZ06RsRO03vMSP4xl/r5MzvJdfI=";
+          })
+          (connectWheel {
+            pname = "connectrpc";
+            version = protocGenConnectrpcVersion;
+            url = "https://files.pythonhosted.org/packages/10/82/95f3096a717791d05a38ec703ce7ec2fd5d272fd7d9d9396018cf8397459/connectrpc-0.14.0-py3-none-any.whl";
+            hash = "sha256-7iU/9DDztGGSyvGP5O+DedvEEXXlKHGrofXmpQsxtfQ=";
+          })
+          (connectWheel {
+            pname = "protobuf-py-pure";
+            version = "0.7.0";
+            url = "https://files.pythonhosted.org/packages/f9/58/fa940f26fb1a01d85ccf1aac5193751b8507e2648a30936b5e99f605679a/protobuf_py_pure-0.7.0-py3-none-any.whl";
+            hash = "sha256-mHGmCAB3jkBtE3i1idLdU9p8E81kTRb2RE1SFEPJlWU=";
+          })
+          (connectWheel {
+            pname = "typing-extensions";
+            version = "4.16.0";
+            url = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl";
+            hash = "sha256-SByqSBN06BPBsXatoU6X8fZ6RTnOnP6z81DXjWNwwug=";
+          })
+        ]);
+        protocGenConnectrpc = pkgs.writeShellScriptBin "protoc-gen-connectrpc" ''
+          exec ${connectGenerator}/bin/python -c 'import sys; from protoc_gen_connectrpc import main; sys.exit(main())' "$@"
+        '';
+
         # goimports is the formatting pass every consumer's committed Go
         # bindings carry: the stdlib import group split off, an alias where a
         # package's name is not its path's last element. The companion runs it
@@ -256,6 +301,8 @@
           facadeGo
           facadeTs
           facadePython
+          # ConnectRPC for Python's generator; see protocGenConnectrpc.
+          protocGenConnectrpc
         ];
 
         # Read version from companion's info.codefly.yaml so the

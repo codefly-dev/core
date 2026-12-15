@@ -87,6 +87,13 @@ type EnvironmentVariableManager struct {
 
 	endpoints []*EndpointAccess
 
+	// dependencyEndpoints are the endpoints of the services this one depends
+	// on, as the current invocation delivered them (ResetDependencyEndpoints).
+	// They are held apart from endpoints so a new invocation replaces them:
+	// appended to endpoints, a dependency withdrawn from the next StartRequest
+	// would still be exported to the process that request starts.
+	dependencyEndpoints []*EndpointAccess
+
 	// selfEndpoints are the service's own endpoints as its peers reach them.
 	// They are emitted under SelfEndpointPrefix, never under EndpointPrefix,
 	// so the listen address a service binds to is never overwritten by the
@@ -198,7 +205,7 @@ func (holder *EnvironmentVariableManager) getBase() ([]*EnvironmentVariable, err
 		envs = append(envs, RuntimeContextAsEnvironmentVariable(holder.runtimeContext))
 	}
 
-	for _, endpoint := range holder.endpoints {
+	for _, endpoint := range holder.Endpoints() {
 		envs = append(envs, EndpointAsEnvironmentVariable(endpoint))
 	}
 
@@ -217,8 +224,15 @@ func (holder *EnvironmentVariableManager) getBase() ([]*EnvironmentVariable, err
 	return envs, nil
 }
 
+// Endpoints returns every endpoint the process is given: those added with
+// AddEndpoints, then the current dependency set (ResetDependencyEndpoints).
 func (holder *EnvironmentVariableManager) Endpoints() []*EndpointAccess {
-	return holder.endpoints
+	if len(holder.dependencyEndpoints) == 0 {
+		return holder.endpoints
+	}
+	all := make([]*EndpointAccess, 0, len(holder.endpoints)+len(holder.dependencyEndpoints))
+	all = append(all, holder.endpoints...)
+	return append(all, holder.dependencyEndpoints...)
 }
 
 // SelfEndpoints returns the service's own endpoints as recorded by
@@ -506,6 +520,22 @@ func (holder *EnvironmentVariableManager) AddEndpoints(ctx context.Context, mapp
 		}
 	}
 	w.Debug("added endpoints", wool.SliceCountField(holder.endpoints))
+	return nil
+}
+
+// ResetDependencyEndpoints records the endpoints of this invocation's
+// dependencies, replacing the set a previous invocation recorded: a mapping the
+// new invocation no longer carries, or carries only for another network
+// access, is no longer exported. Endpoints added with AddEndpoints — the
+// service's own, from Init — are kept. Like ResetFixture and ResetOverrides,
+// it exists because the manager outlives an invocation whenever an agent
+// process is reused across Starts.
+func (holder *EnvironmentVariableManager) ResetDependencyEndpoints(ctx context.Context, mappings []*basev1.NetworkMapping, networkAccess *basev1.NetworkAccess, opts ...EnvironmentVariableOption) error {
+	staged := &EnvironmentVariableManager{}
+	if err := staged.AddEndpoints(ctx, mappings, networkAccess, opts...); err != nil {
+		return err
+	}
+	holder.dependencyEndpoints = staged.endpoints
 	return nil
 }
 

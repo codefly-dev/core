@@ -80,9 +80,21 @@ COPY --from=codeflybase /bin/codefly /bin/codefly
 # is built here (not copied from the builder) so it is bound to this stage's
 # Python 3.13 — the builder may ship a different Python minor version, and a
 # venv is not portable across them.
+# /venv-connect hosts protoc-gen-connectrpc, ConnectRPC for Python's generator
+# (the service base class, its ASGI/WSGI applications and the typed clients;
+# run with opt protobuf=google beside protoc-gen-codefly-python's messages). It
+# is a venv of its own because it imports protobuf-py, not Google's protobuf,
+# and it is installed --no-deps from the four pure wheels code generation
+# imports: connectrpc's runtime dependencies (pyqwest, an HTTP client) are never
+# loaded by the generator. Pinned with the connectrpc runtime its consumers pin,
+# since the generated code has changed between minor versions.
 RUN apk add --no-cache bash ca-certificates curl git jq procps tzdata nodejs npm protobuf && \
     python3 -m venv /venv && \
     /venv/bin/pip install --no-cache-dir --only-binary=:all: protobuf==5.29.3 grpcio-tools==1.71.0 && \
+    python3 -m venv /venv-connect && \
+    /venv-connect/bin/pip install --no-cache-dir --only-binary=:all: --no-deps \
+        protoc-gen-connectrpc==0.14.0 connectrpc==0.14.0 protobuf-py-pure==0.7.0 typing-extensions==4.16.0 && \
+    ln -s /venv-connect/bin/protoc-gen-connectrpc /usr/local/bin/protoc-gen-connectrpc && \
     npm install -g \
         openapi-typescript@7.13.0 \
         swagger2openapi@7.0.8 \
@@ -155,6 +167,7 @@ RUN --mount=type=tmpfs,target=/tmp \
     buf build /tmp/proto-check --output /tmp/proto-check.bin && \
     protoc-gen-go --version && \
     protoc-gen-go-grpc --version && \
+    printf '' | protoc-gen-connectrpc > /dev/null && \
     swagger version && \
     npm cache verify
 

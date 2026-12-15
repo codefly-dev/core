@@ -2,6 +2,7 @@ package proto
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -49,6 +50,18 @@ type Buf struct {
 	// have TypeScript types generated into it on every Sync. WithoutOpenAPI
 	// suppresses that stage; buf code generation is unaffected.
 	skipOpenAPI bool
+
+	// requireCompanion refuses any backend but the pinned companion image. The
+	// default falls back to the host's buf and plugins when Docker or the
+	// image is unavailable, which generates with whatever versions the host
+	// has; a consumer whose plugins exist only in the companion asks for this.
+	requireCompanion bool
+
+	// expectedOutputs are files a successful generation leaves behind. An
+	// unchanged proto tree is only a cache hit while every one of them exists:
+	// generated outputs are not part of the input hash, so a deleted (often
+	// git-ignored) output directory would otherwise never be regenerated.
+	expectedOutputs []string
 }
 
 func NewBuf(ctx context.Context, dir string) (*Buf, error) {
@@ -120,6 +133,41 @@ func (g *Buf) WithoutOpenAPI() *Buf {
 	return g
 }
 
+// RequireCompanion makes Generate run only in the pinned proto companion
+// image. When Docker or the image is unavailable it fails before anything is
+// cleaned or generated, rather than falling back to a buf and plugins of the
+// host's, whose versions nothing pins and which may lack the plugins the
+// template names.
+func (g *Buf) RequireCompanion() *Buf {
+	g.requireCompanion = true
+	return g
+}
+
+// WithExpectedOutputs declares files a successful generation produces. A
+// cache hit — an unchanged proto tree — still regenerates when any of them is
+// missing.
+func (g *Buf) WithExpectedOutputs(paths ...string) *Buf {
+	g.expectedOutputs = append(g.expectedOutputs, paths...)
+	return g
+}
+
+// missingOutputs are the expected outputs that do not exist.
+func (g *Buf) missingOutputs() ([]string, error) {
+	var missing []string
+	for _, output := range g.expectedOutputs {
+		info, err := os.Stat(output)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			missing = append(missing, output)
+		case err != nil:
+			return nil, err
+		case !info.Mode().IsRegular():
+			missing = append(missing, output)
+		}
+	}
+	return missing, nil
+}
+
 // Generate runs buf in a companion (golden wrapper) to regenerate code from local proto files.
 func (g *Buf) Generate(ctx context.Context) error {
 	w := wool.Get(ctx).In("proto.Generate")
@@ -132,10 +180,19 @@ func (g *Buf) Generate(ctx context.Context) error {
 		return w.Wrapf(err, "cannot check if updated")
 	}
 	if !updated {
-		w.Debug("no proto change detected")
-		return nil
+		missing, err := g.missingOutputs()
+		if err != nil {
+			return w.Wrapf(err, "cannot check the generated outputs")
+		}
+		if len(missing) == 0 {
+			w.Debug("no proto change detected")
+			return nil
+		}
+		w.Info("the proto is unchanged but generated outputs are missing: re-generating code",
+			wool.DirField(g.Dir), wool.Field("missing", strings.Join(missing, ", ")))
+	} else {
+		w.Info("detected changes to the proto: re-generating code", wool.DirField(g.Dir))
 	}
-	w.Info("detected changes to the proto: re-generating code", wool.DirField(g.Dir))
 
 	// buf generate resolves dependencies from the committed buf.lock, never
 	// from the registry's newest commit. The lock is written here only when the
@@ -148,12 +205,17 @@ func (g *Buf) Generate(ctx context.Context) error {
 	}
 
 	var image *resources.DockerImage
+	var imageErr error
 	if dockerrun.DockerEngineRunning(ctx) {
-		var imgErr error
-		image, imgErr = CompanionImage(ctx)
-		if imgErr != nil {
-			w.Warn("cannot get companion image, falling back to local", wool.ErrField(imgErr))
+		image, imageErr = CompanionImage(ctx)
+		if imageErr != nil && !g.requireCompanion {
+			w.Warn("cannot get companion image, falling back to local", wool.ErrField(imageErr))
 		}
+	} else {
+		imageErr = errors.New("the Docker engine is not running")
+	}
+	if g.requireCompanion && image == nil {
+		return w.NewError("generation runs only in the pinned proto companion, which cannot run here (%v): start Docker and generate again; nothing was cleaned or generated", imageErr)
 	}
 
 	name := fmt.Sprintf("proto-%d", time.Now().UnixMilli())
@@ -180,6 +242,10 @@ func (g *Buf) Generate(ctx context.Context) error {
 			w.Warn("cannot shutdown runner", wool.ErrField(shutErr))
 		}
 	}()
+
+	if g.requireCompanion && runner.Backend() != companion.BackendDocker {
+		return w.NewError("generation runs only in the pinned proto companion, and the runner selected the %s backend; nothing was cleaned or generated", runner.Backend())
+	}
 
 	// Prepare output roots before a Docker companion bind-mounts the source
 	// tree. Removing and recreating directories after container initialization
