@@ -120,6 +120,29 @@ func (s *Base) UniqueWithWorkspace() string {
 	return s.Identity.UniqueWithWorkspaceAndScope(s.Identity.Workspace, s.Environment.NamingScope)
 }
 
+// resetEnvironmentVariables gives a load a fresh manager and keeps the run's
+// environment on it.
+//
+// One Base serves a service's builder and its runtime, and a host may load
+// both: a local run loads the runtime, then loads the builder for the recipe
+// of the image it is about to start, then initializes the runtime. Each load
+// starts from an empty manager, so without this the builder's load discarded
+// the environment the runtime's load had recorded, and the process that run
+// started was told nothing about which environment it runs in: a service
+// asking "is this the local run?" was answered no, on a developer's machine.
+// A load that names an environment sets it afterwards, as before; one that
+// names none no longer erases it.
+func (s *Base) resetEnvironmentVariables() {
+	var environment *basev1.Environment
+	if s.EnvironmentVariables != nil {
+		environment = s.EnvironmentVariables.Environment()
+	}
+	s.EnvironmentVariables = resources.NewEnvironmentVariableManager()
+	if environment != nil {
+		s.EnvironmentVariables.SetEnvironment(environment)
+	}
+}
+
 func (s *Base) HeadlessLoad(ctx context.Context, identity *basev1.ServiceIdentity) error {
 	s.loadMu.Lock()
 	defer s.loadMu.Unlock()
@@ -128,7 +151,7 @@ func (s *Base) HeadlessLoad(ctx context.Context, identity *basev1.ServiceIdentit
 	s.Identity = resources.ServiceIdentityFromProto(identity)
 	s.Location = path.Join(identity.WorkspacePath, identity.RelativeToWorkspace)
 
-	s.EnvironmentVariables = resources.NewEnvironmentVariableManager()
+	s.resetEnvironmentVariables()
 
 	agentProvider := agents.NewServiceAgentProvider(ctx, s.Identity)
 	s.Wool = agentProvider.Get(ctx)
@@ -192,7 +215,7 @@ func (s *Base) Load(ctx context.Context, identity *basev1.ServiceIdentity, setti
 		return s.Wool.Wrapf(err, "cannot bind interface dependencies")
 	}
 
-	s.EnvironmentVariables = resources.NewEnvironmentVariableManager()
+	s.resetEnvironmentVariables()
 
 	s.EnvironmentVariables.SetIdentity(identity)
 

@@ -154,6 +154,11 @@ func (holder *EnvironmentVariableManager) SetEnvironment(environment *basev1.Env
 	holder.environment = environment
 }
 
+// Environment is the environment SetEnvironment recorded, nil when none was.
+func (holder *EnvironmentVariableManager) Environment() *basev1.Environment {
+	return holder.environment
+}
+
 func Env(key string, value any) *EnvironmentVariable {
 	return &EnvironmentVariable{
 		Key:   key,
