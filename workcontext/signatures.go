@@ -6,6 +6,8 @@ import (
 	"crypto/ed25519"
 	"crypto/mldsa"
 	"fmt"
+
+	"filippo.io/edwards25519"
 )
 
 // TypV2 and AlgorithmMLDSA87 identify the FIPS 204 Work Context signature
@@ -19,11 +21,25 @@ const (
 // The trusted key type determines the allowed signature suite for each ID.
 type VerificationKeys map[string]crypto.PublicKey
 
+// ed25519Point admits a canonical encoding of a curve point with order greater
+// than the cofactor. SetBytes also accepts noncanonical representations, so
+// compare with the point's unique encoding before checking its order.
+func ed25519Point(encoded []byte) bool {
+	point, err := new(edwards25519.Point).SetBytes(encoded)
+	if err != nil || !bytes.Equal(point.Bytes(), encoded) {
+		return false
+	}
+	return new(edwards25519.Point).MultByCofactor(point).Equal(edwards25519.NewIdentityPoint()) == 0
+}
+
 func keyAlgorithm(key crypto.PublicKey) (string, error) {
 	switch k := key.(type) {
 	case ed25519.PublicKey:
 		if len(k) != ed25519.PublicKeySize {
 			return "", fmt.Errorf("Ed25519 public key is %d bytes, not %d", len(k), ed25519.PublicKeySize)
+		}
+		if !ed25519Point(k) {
+			return "", fmt.Errorf("invalid Ed25519 public key: expected a canonical curve point outside the small-order subgroup")
 		}
 		return Algorithm, nil
 	case *mldsa.PublicKey:
@@ -84,7 +100,10 @@ func signClaims(signer crypto.Signer, algorithm string, payload []byte) ([]byte,
 func verifyClaims(key crypto.PublicKey, algorithm string, payload, signature []byte) bool {
 	switch k := key.(type) {
 	case ed25519.PublicKey:
-		return algorithm == Algorithm && len(k) == ed25519.PublicKeySize && ed25519.Verify(k, payload, signature)
+		// The standard verifier checks the signature equation and canonical S.
+		// Apply the same point policy to the signature commitment as to the key.
+		return algorithm == Algorithm && len(k) == ed25519.PublicKeySize && len(signature) == ed25519.SignatureSize &&
+			ed25519Point(signature[:ed25519.PublicKeySize]) && ed25519.Verify(k, payload, signature)
 	case *mldsa.PublicKey:
 		return algorithm == AlgorithmMLDSA87 && isMLDSA87(k) && mldsa.Verify(k, payload, signature, &mldsa.Options{Context: TypV2}) == nil
 	default:
