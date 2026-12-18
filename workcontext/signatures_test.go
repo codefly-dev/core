@@ -1,6 +1,7 @@
 package workcontext_test
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ed25519"
 	"crypto/mldsa"
@@ -137,5 +138,38 @@ func TestUninitializedSoftwareSignerRefusesMint(t *testing.T) {
 		})
 		require.Error(t, err)
 		require.Empty(t, token)
+	}
+}
+
+func TestDiscoveryAndRuntimeRejectInvalidEd25519Points(t *testing.T) {
+	h := newHarness(t)
+	token, _ := h.ownerSession(audience)
+	for name, key := range map[string]ed25519.PublicKey{
+		"uninitialized":    make(ed25519.PublicKey, ed25519.PublicKeySize),
+		"invalid encoding": bytes.Repeat([]byte{0xff}, ed25519.PublicKeySize),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := workcontext.ParseVerificationKey(workcontext.Algorithm, key)
+			require.Error(t, err)
+			_, _, err = workcontext.MarshalVerificationKey(key)
+			require.Error(t, err)
+			v := h.verifier(audience)
+			v.Keys[keyID] = key
+			_, err = v.Verify(t.Context(), token)
+			require.ErrorContains(t, err, "verification key")
+			v.Keys = nil
+			v.VerificationKeys = workcontext.VerificationKeys{keyID: key}
+			_, err = v.Verify(t.Context(), token)
+			require.ErrorContains(t, err, "verification key")
+
+			i := h.inspector()
+			i.Keys, i.VerificationKeys = nil, v.VerificationKeys
+			_, inspectErr := i.Inspect(token, audience)
+			require.EqualError(t, inspectErr, err.Error())
+			a := h.authenticator(audience)
+			a.Keys, a.VerificationKeys = nil, v.VerificationKeys
+			_, authenticateErr := a.Authenticate(t.Context(), token)
+			require.EqualError(t, authenticateErr, err.Error())
+		})
 	}
 }

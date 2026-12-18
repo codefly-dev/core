@@ -586,6 +586,9 @@ func (a *Authority) signingKey() (crypto.Signer, error) {
 		if len(a.Key) != ed25519.PrivateKeySize {
 			return nil, fmt.Errorf("the signing key is %d bytes, want %d", len(a.Key), ed25519.PrivateKeySize)
 		}
+		if _, err := keyAlgorithm(a.Key.Public()); err != nil {
+			return nil, err
+		}
 		return a.Key, nil
 	default:
 		return nil, fmt.Errorf("neither Key nor Signer is set")

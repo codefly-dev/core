@@ -915,6 +915,9 @@ algorithm matches the signed suite. Unknown suites and ambiguous key IDs are
 refused. An issuer opts into v2 through `Authority.Signer` with an ML-DSA-87
 public key. Key discovery can use `MarshalVerificationKey` and
 `ParseVerificationKey` with the trusted issuer's algorithm and raw key bytes.
+Ed25519 discovery and verification require a canonical curve point outside
+the small-order subgroup. The same point check applies to the signature's R
+component. Existing normally generated Ed25519 keys retain their wire encoding.
 During rotation verifiers can accept multiple IDs. Removing an ID also refuses
 a previously verified token on `Recheck`; derivation continues to require the
 issuer's active signing key. Use distinct key IDs across suites. Ed25519-only
