@@ -348,7 +348,11 @@ type PreparedBinding struct {
 	// option or the x-codefly-operation marker, so what is installed cannot
 	// drift from what was declared. Its audience and its invoke and lookup
 	// scopes are the authority; the rest is the attempt budget.
-	Policy        *Operation `protobuf:"bytes,6,opt,name=policy,proto3" json:"policy,omitempty"`
+	Policy *Operation `protobuf:"bytes,6,opt,name=policy,proto3" json:"policy,omitempty"`
+	// tool_published records the owner's opt-in for this exact operation.
+	// policy.tool describes a candidate even on workflow-only bindings. A
+	// consumer must also check installation and current caller permissions.
+	ToolPublished bool `protobuf:"varint,7,opt,name=tool_published,json=toolPublished,proto3" json:"tool_published,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -423,6 +427,13 @@ func (x *PreparedBinding) GetPolicy() *Operation {
 		return x.Policy
 	}
 	return nil
+}
+
+func (x *PreparedBinding) GetToolPublished() bool {
+	if x != nil {
+		return x.ToolPublished
+	}
+	return false
 }
 
 // ResolvedPolicy is the receipt of one resolution of an operation's authority:
@@ -533,7 +544,7 @@ const file_codefly_runnable_v1_prepared_proto_rawDesc = "" +
 	"\aaddress\x18\x01 \x01(\tB\"\xbaH\x1fr\x1d\x18\x80\x042\x18^https?://[^[:space:]]+$R\aaddress\x12A\n" +
 	"\aconnect\x18\x02 \x01(\v2%.codefly.runnable.v1.ConnectProcedureH\x00R\aconnect\x124\n" +
 	"\x04rest\x18\x03 \x01(\v2\x1e.codefly.runnable.v1.HTTPRouteH\x00R\x04restB\x0e\n" +
-	"\x05route\x12\x05\xbaH\x02\b\x01\"\xa9\x03\n" +
+	"\x05route\x12\x05\xbaH\x02\b\x01\"\xd0\x03\n" +
 	"\x0fPreparedBinding\x12;\n" +
 	"\x06schema\x18\x01 \x01(\tB#\xbaH r\x1e\n" +
 	"\x1ccodefly.runnable-prepared/v1R\x06schema\x12L\n" +
@@ -541,7 +552,8 @@ const file_codefly_runnable_v1_prepared_proto_rawDesc = "" +
 	"\x04call\x18\x03 \x01(\v2!.codefly.runnable.v1.PreparedCallB\x06\xbaH\x03\xc8\x01\x01R\x04call\x12E\n" +
 	"\bcontract\x18\x04 \x01(\v2!.codefly.base.v1.RunnableContractB\x06\xbaH\x03\xc8\x01\x01R\bcontract\x12E\n" +
 	"\x0fcontract_digest\x18\x05 \x01(\tB\x1c\xbaH\x19r\x172\x15^sha256:[0-9a-f]{64}$R\x0econtractDigest\x12>\n" +
-	"\x06policy\x18\x06 \x01(\v2\x1e.codefly.runnable.v1.OperationB\x06\xbaH\x03\xc8\x01\x01R\x06policy\"\xa5\x02\n" +
+	"\x06policy\x18\x06 \x01(\v2\x1e.codefly.runnable.v1.OperationB\x06\xbaH\x03\xc8\x01\x01R\x06policy\x12%\n" +
+	"\x0etool_published\x18\a \x01(\bR\rtoolPublished\"\xa5\x02\n" +
 	"\x0eResolvedPolicy\x12B\n" +
 	"\x06schema\x18\x01 \x01(\tB*\xbaH'r%\n" +
 	"#codefly.runnable-resolved-policy/v1R\x06schema\x12L\n" +

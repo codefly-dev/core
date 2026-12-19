@@ -109,6 +109,8 @@ type OpenAPIOperation struct {
 	Parameters  []OpenAPIParameter      `json:"parameters"`
 	RequestBody *OpenAPIBody            `json:"requestBody"`
 	Responses   map[string]*OpenAPIBody `json:"responses"`
+	// AuthorityPolicy includes optional actions the route can exercise.
+	AuthorityPolicy json.RawMessage `json:"x-codefly-authority-policy"`
 	// Marker is the x-codefly-operation vendor extension, whose presence marks
 	// the operation as a Runnable one.
 	Marker json.RawMessage `json:"x-codefly-operation"`
@@ -471,6 +473,15 @@ func PackageFromOpenAPIOperation(document []byte, location *resources.RunnableLo
 			return nil, nil, err
 		}
 	}
+	if len(operation.AuthorityPolicy) > 0 && spec.Tool.GetEffect() == runnablev1.ToolExposure_EFFECT_READ_ONLY {
+		var policy routePolicy
+		if err = json.Unmarshal(operation.AuthorityPolicy, &policy); err != nil {
+			return nil, nil, fmt.Errorf("%w: %s invalid authority policy: %v", ErrInvalid, route, err)
+		}
+		if !policy.authority().onlyReadActions() {
+			return nil, nil, fmt.Errorf("%w: %s declares a read but requires or carries non-read permissions", ErrInvalid, route)
+		}
+	}
 	var input *basev1.RunnableSchema
 	var inputMessage string
 	if strings.EqualFold(method, http.MethodGet) {
@@ -609,14 +620,29 @@ func DefaultRouteOperation(method, path string, authority *Authority, audience, 
 	return spec, nil
 }
 
+type routeRequirement struct {
+	ResourceKind string   `json:"resource_kind"`
+	Actions      []string `json:"actions"`
+}
+
+func routeScopes(requirements []routeRequirement) []*basev1.WorkScopeV1 {
+	var scopes []*basev1.WorkScopeV1
+	for _, r := range requirements {
+		scopes = append(scopes, &basev1.WorkScopeV1{ResourceKind: r.ResourceKind, Actions: r.Actions})
+	}
+	return scopes
+}
+
 // routePolicy is an authority.hop.v1.Policy as an owner publishes it under a
 // route's x-codefly-authority-policy, in its proto field names.
 type routePolicy struct {
-	Requires []struct {
-		ResourceKind string   `json:"resource_kind"`
-		Actions      []string `json:"actions"`
-	} `json:"requires"`
-	AnyCheckedCaller bool `json:"any_checked_caller"`
+	Requires         []routeRequirement `json:"requires"`
+	Carries          []routeRequirement `json:"carries"`
+	AnyCheckedCaller bool               `json:"any_checked_caller"`
+}
+
+func (p routePolicy) authority() *Authority {
+	return &Authority{AnyCheckedCaller: p.AnyCheckedCaller, Requires: routeScopes(p.Requires), Carries: routeScopes(p.Carries)}
 }
 
 // RouteMarker is the x-codefly-operation an owner publishes for a route whose
@@ -634,10 +660,7 @@ func RouteMarker(method, path string, policy json.RawMessage, audience, name, de
 	if err := decoder.Decode(&declared); err != nil {
 		return nil, fmt.Errorf("%w: %s policy is not an authority.hop.v1.Policy: %v", ErrInvalid, Route(method, path), err)
 	}
-	authority := &Authority{AnyCheckedCaller: declared.AnyCheckedCaller}
-	for _, requirement := range declared.Requires {
-		authority.Requires = append(authority.Requires, &basev1.WorkScopeV1{ResourceKind: requirement.ResourceKind, Actions: slices.Clone(requirement.Actions)})
-	}
+	authority := declared.authority()
 	spec, err := DefaultRouteOperation(method, path, authority, audience, name, description)
 	if err != nil {
 		return nil, err

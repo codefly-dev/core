@@ -158,9 +158,8 @@ type OperationSpec struct {
 	MaxOutputBytes uint64
 	// Completion is how the operation's answer arrives.
 	Completion basev1.RunnableExecution_Completion
-	// Tool is how the operation is presented as a tool, never a grant. Every
-	// operation is a tool; a derivation fills this from the method when the
-	// owner wrote none (DefaultTool).
+	// Tool describes the candidate. DefaultTool fills missing metadata.
+	// The prepared binding records publication separately.
 	Tool *runnablev1.ToolExposure
 	// Recovery is how an uncertain outcome is resolved, as declared:
 	// RECOVERY_UNKNOWN reads as RECOVERY_RECEIPT (EffectiveRecovery).
@@ -282,8 +281,8 @@ func OperationFromMethod(method protoreflect.MethodDescriptor) (*OperationSpec, 
 }
 
 // OperationForMethod is the operation a method derives, and whether the owner
-// declared it with the operation option. Every method that declares its
-// authority policy is an operation, and so a tool, with no option at all: the
+// declared it with the operation option. An eligible method declaring an
+// authority policy derives an operation without an explicit option: the
 // option overrides the default policy, and exclude keeps the method from every
 // caller but its own clients. A method declaring neither an option nor a
 // policy is ErrNotAnOperation; one whose default derivation is impossible is
@@ -323,6 +322,9 @@ func OperationForMethod(files *protoregistry.Files, method protoreflect.MethodDe
 		if err = spec.Validate(); err != nil {
 			return nil, true, err
 		}
+	}
+	if authority != nil && spec.Tool.GetEffect() == runnablev1.ToolExposure_EFFECT_READ_ONLY && !authority.onlyReadActions() {
+		return nil, true, fmt.Errorf("%w: %s declares a read but requires or carries non-read permissions", ErrInvalid, spec.Method)
 	}
 	return spec, true, nil
 }

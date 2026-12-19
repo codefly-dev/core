@@ -144,13 +144,13 @@ func DecodeToolProjection(value []byte) (*runnablev1.ToolProjection, error) {
 
 // ToolsFromProjection verifies the complete binding and projection and returns
 // detached tool declarations. The consumer must resolve projection.binding_id
-// to this exact admitted binding: PreparedBinding has no installation id. A
-// missing policy.tool hides direct exposure only; this separate declaration may
-// still project tools. A projected name must not collide with that binding's
+// to this exact admitted binding: PreparedBinding has no installation id. The
+// owner's publication is required for specialized tools too. A projected name must not collide with that binding's
 // direct exposure. Admission checks names across other bindings and projections.
 // Neither this check nor an effect grants authority.
 func ToolsFromProjection(binding *runnablev1.PreparedBinding, projection *runnablev1.ToolProjection) ([]*runnablev1.ProjectedTool, error) {
-	if err := VerifyPrepared(binding); err != nil {
+	direct, err := ToolFromPrepared(binding)
+	if err != nil {
 		return nil, err
 	}
 	if err := ValidateToolProjection(projection); err != nil {
@@ -158,12 +158,6 @@ func ToolsFromProjection(binding *runnablev1.PreparedBinding, projection *runnab
 	}
 	if projection.GetContractDigest() != binding.GetContractDigest() {
 		return nil, fmt.Errorf("%w: projection contract_digest differs from prepared binding", ErrInvalid)
-	}
-	// Every runnable is a tool, so the generic method's own name is taken
-	// whether or not its policy spells it.
-	direct := binding.GetPolicy().GetTool()
-	if direct == nil {
-		direct = preparedTool(binding)
 	}
 	for _, tool := range projection.GetTools() {
 		if tool.GetName() == direct.GetName() {

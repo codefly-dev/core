@@ -55,19 +55,26 @@ var DefaultReadRetryableCodes = []string{"UNAVAILABLE"}
 // Authority is the authority policy one method declares: the actions on each
 // resource kind a call must hold, or that any checked caller may call it.
 type Authority struct {
-	Requires         []*basev1.WorkScopeV1
+	Requires []*basev1.WorkScopeV1
+	// Carries can affect behavior but must never expand the default invoke grant.
+	Carries          []*basev1.WorkScopeV1
 	AnyCheckedCaller bool
 }
 
-// ReadOnly reports a policy whose every requirement is the one read-only
-// action. That is what makes an operation a read: the owner's hop lets a call
-// through holding nothing but read, so the call cannot change what it reads.
-// A policy requiring nothing says nothing about effect and is not read-only.
+// ReadOnly requires at least one required permission. Optional permissions
+// can enable writes on some calls, so every carried action must be read too.
 func (a *Authority) ReadOnly() bool {
-	if a == nil || len(a.Requires) == 0 {
-		return false
-	}
-	for _, requirement := range a.Requires {
+	return a != nil && len(a.Requires) > 0 && a.onlyReadActions()
+}
+
+// An explicit read may stand when any_checked_caller names no actions.
+// Inferring a read from the policy alone also needs a requirement (ReadOnly).
+func (a *Authority) onlyReadActions() bool {
+	return onlyReads(a.Requires) && onlyReads(a.Carries)
+}
+
+func onlyReads(scopes []*basev1.WorkScopeV1) bool {
+	for _, requirement := range scopes {
 		if len(requirement.GetActions()) != 1 || requirement.GetActions()[0] != ReadOnlyScopeAction {
 			return false
 		}
@@ -89,23 +96,37 @@ func AuthorityFromMethod(files *protoregistry.Files, method protoreflect.MethodD
 	}
 	fields := policy.Descriptor().Fields()
 	requiresField, anyField := fields.ByName("requires"), fields.ByName("any_checked_caller")
-	if requiresField == nil || anyField == nil || !requiresField.IsList() || requiresField.Message() == nil {
+	if requiresField == nil || anyField == nil || anyField.Kind() != protoreflect.BoolKind || anyField.IsList() || !requiresField.IsList() || requiresField.Message() == nil {
 		return nil, fmt.Errorf("%w: %s's %s is not the authority policy core reads (requires, any_checked_caller)", ErrInvalid, FullMethodName(method), AuthorityPolicyExtension)
 	}
 	authority := &Authority{AnyCheckedCaller: policy.Get(anyField).Bool()}
-	requirements := policy.Get(requiresField).List()
 	kindField, actionsField := requiresField.Message().Fields().ByName("resource_kind"), requiresField.Message().Fields().ByName("actions")
-	if kindField == nil || actionsField == nil || !actionsField.IsList() {
+	if kindField == nil || kindField.Kind() != protoreflect.StringKind || kindField.IsList() || actionsField == nil || !actionsField.IsList() || actionsField.Kind() != protoreflect.StringKind {
 		return nil, fmt.Errorf("%w: %s's %s requirement is not (resource_kind, actions)", ErrInvalid, FullMethodName(method), AuthorityPolicyExtension)
 	}
-	for i := 0; i < requirements.Len(); i++ {
-		requirement := requirements.Get(i).Message()
-		scope := &basev1.WorkScopeV1{ResourceKind: requirement.Get(kindField).String()}
-		actions := requirement.Get(actionsField).List()
-		for j := 0; j < actions.Len(); j++ {
-			scope.Actions = append(scope.Actions, actions.Get(j).String())
+	readScopes := func(field protoreflect.FieldDescriptor) []*basev1.WorkScopeV1 {
+		requirements := policy.Get(field).List()
+		var scopes []*basev1.WorkScopeV1
+		for i := 0; i < requirements.Len(); i++ {
+			requirement := requirements.Get(i).Message()
+			scope := &basev1.WorkScopeV1{ResourceKind: requirement.Get(kindField).String()}
+			actions := requirement.Get(actionsField).List()
+			for j := 0; j < actions.Len(); j++ {
+				scope.Actions = append(scope.Actions, actions.Get(j).String())
+			}
+			scopes = append(scopes, scope)
 		}
-		authority.Requires = append(authority.Requires, scope)
+		return scopes
+	}
+	authority.Requires = readScopes(requiresField)
+	if carried := fields.ByName("carries"); carried != nil {
+		if !carried.IsList() || carried.Message() != requiresField.Message() {
+			return nil, fmt.Errorf("%w: %s has invalid policy carries", ErrInvalid, FullMethodName(method))
+		}
+		authority.Carries = readScopes(carried)
+		if authority.AnyCheckedCaller && len(authority.Carries) > 0 {
+			return nil, fmt.Errorf("%w: %s carries permissions without requires", ErrInvalid, FullMethodName(method))
+		}
 	}
 	// The hop refuses every call to a method declaring both or neither, so a
 	// derivation from either would install an operation no call reaches.

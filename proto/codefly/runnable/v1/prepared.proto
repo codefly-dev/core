@@ -119,6 +119,10 @@ message PreparedBinding {
   // drift from what was declared. Its audience and its invoke and lookup
   // scopes are the authority; the rest is the attempt budget.
   Operation policy = 6 [(buf.validate.field).required = true];
+  // tool_published records the owner's opt-in for this exact operation.
+  // policy.tool describes a candidate even on workflow-only bindings. A
+  // consumer must also check installation and current caller permissions.
+  bool tool_published = 7;
 }
 
 // ResolvedPolicy is the receipt of one resolution of an operation's authority:

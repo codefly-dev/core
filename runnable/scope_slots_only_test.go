@@ -88,11 +88,8 @@ func TestScopeSlotsCanSupplyAllOperationAuthority(t *testing.T) {
 			installed, err := runnable.DecodeResolvedPolicy(value)
 			require.NoError(t, err)
 			require.NoError(t, runnable.BindingMatchesResolvedPolicy(delivered, installed))
-			// Every runnable is a tool: a policy naming none is presented from
-			// its operation, and a receipt operation is a mutation.
-			tool, err := runnable.ToolFromPrepared(delivered)
-			require.NoError(t, err)
-			require.Equal(t, runnablev1.ToolExposure_EFFECT_MUTATION, tool.GetEffect())
+			_, err = runnable.ToolFromPrepared(delivered)
+			require.ErrorIs(t, err, runnable.ErrNotATool)
 
 			// No invoke authority is refused. No lookup authority is not: the
 			// receipt is then read under the invoke scopes by the identity
