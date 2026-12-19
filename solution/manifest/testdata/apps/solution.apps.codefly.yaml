@@ -1,0 +1,5 @@
+schema: codefly/solution-apps/v1
+solution: sample
+apps:
+  reader: [item.read, item.list]
+  editor: [item.read, item.update]

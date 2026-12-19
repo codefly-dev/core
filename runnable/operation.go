@@ -559,6 +559,10 @@ func (a authoritySpec) validate() error {
 	if !boundedScopeValue(a.audience, MaxAudienceLength) {
 		return fmt.Errorf("%w: %s audience %q is not a trust boundary the runtime can mint authority for", ErrInvalid, a.subject, a.audience)
 	}
+	return a.validateOperationScopes()
+}
+
+func (a authoritySpec) validateOperationScopes() error {
 	if err := a.validateScopes("invoke_scopes", a.invokeScopes); err != nil {
 		return err
 	}

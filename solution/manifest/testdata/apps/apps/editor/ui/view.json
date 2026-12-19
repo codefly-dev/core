@@ -1,0 +1,7 @@
+{
+  "title": "Edit items",
+  "actions": [
+    {"label": "Read", "operation": "item.read"},
+    {"label": "Update", "operation": "item.update"}
+  ]
+}

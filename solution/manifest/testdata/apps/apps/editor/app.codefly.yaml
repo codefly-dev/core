@@ -1,0 +1,5 @@
+kind: app
+name: editor
+solution: sample
+operations: [item.update, item.read]
+ui: ./ui
