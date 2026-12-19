@@ -24,6 +24,13 @@ func ValidateToolExposure(tool *runnablev1.ToolExposure) error {
 
 // validateToolMetadata is shared by direct exposure and declared projections.
 func validateToolMetadata(name, description string, effect runnablev1.ToolExposure_Effect) error {
+	if len(description) == 0 || len(description) > 4096 || !utf8.ValidString(description) || strings.TrimSpace(description) != description || strings.ContainsRune(description, '\x00') {
+		return fmt.Errorf("%w: tool description must be nonempty bounded UTF-8 text", ErrInvalid)
+	}
+	return validateToolIdentity(name, effect)
+}
+
+func validateToolIdentity(name string, effect runnablev1.ToolExposure_Effect) error {
 	if len(name) == 0 || len(name) > 64 {
 		return fmt.Errorf("%w: tool name must contain 1..64 ASCII characters", ErrInvalid)
 	}
@@ -32,9 +39,6 @@ func validateToolMetadata(name, description string, effect runnablev1.ToolExposu
 		if !letter && (i == 0 || !(c >= '0' && c <= '9' || c == '_' || c == '-')) {
 			return fmt.Errorf("%w: invalid tool name", ErrInvalid)
 		}
-	}
-	if len(description) == 0 || len(description) > 4096 || !utf8.ValidString(description) || strings.TrimSpace(description) != description || strings.ContainsRune(description, '\x00') {
-		return fmt.Errorf("%w: tool description must be nonempty bounded UTF-8 text", ErrInvalid)
 	}
 	switch effect {
 	case runnablev1.ToolExposure_EFFECT_READ_ONLY, runnablev1.ToolExposure_EFFECT_MUTATION:

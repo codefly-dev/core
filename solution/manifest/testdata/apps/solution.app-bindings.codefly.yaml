@@ -1,0 +1,15 @@
+schema: codefly/solution-app-bindings/v1
+solution: sample
+bindings:
+  item.read:
+    audience: inventory
+    binding: items
+    procedure: /example.v1.InventoryService/GetItem
+    input: organization
+    scopes: [thing.item:read]
+  item.list:
+    audience: inventory
+    binding: items
+    procedure: /example.v1.InventoryService/ListItems
+    input: empty
+    scopes: [thing.item:list]

@@ -64,6 +64,20 @@ contract between core, the CLI, a caller and the SDKs of several languages:
 protovalidate states its bounds once, every language generates a reader, and a
 later field is a field on one schema rather than a third parser.
 
+## Reviewing tools without installing them
+
+The CLI projects a separate `runnable-review` group for services that declare
+it. `runnable.EncodeToolReview` verifies the prepared binding and keeps the
+published Connect tool's name, effect, module, method, endpoint label and
+invoke and lookup scopes. The version 1 JSON record has a null tool for
+workflow-only and non-Connect bindings. A reviewer can distinguish a
+composition with no published tools from an absent catalog.
+
+`runnable.DecodeToolReview` rejects malformed and unknown records. As with
+prepared bindings, the composition is responsible for provenance. Review
+records contain no address, executable contract or credentials. They cannot
+be decoded as prepared bindings and confer no permission to call a tool.
+
 ## What it does not carry, and why that is not a size optimization
 
 An owner is called with **JSON**: a gRPC owner on its Connect endpoint

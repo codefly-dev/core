@@ -1,0 +1,5 @@
+kind: app
+name: reader
+solution: sample
+operations: [item.read]
+ui: ./ui
