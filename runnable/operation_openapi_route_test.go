@@ -157,6 +157,12 @@ func TestAGetIsAdmittedOnlyAsARead(t *testing.T) {
 		edit    func(map[string]any)
 		because string
 	}{
+		{name: "required write despite read invoke scopes", edit: func(doc map[string]any) {
+			releasesOperation(doc, "/history")["x-codefly-authority-policy"] = map[string]any{"requires": []any{map[string]any{"resource_kind": "documents", "actions": []string{"write"}}}}
+		}, because: "non-read permissions"},
+		{name: "optional write", edit: func(doc map[string]any) {
+			releasesOperation(doc, "/history")["x-codefly-authority-policy"] = map[string]any{"carries": []any{map[string]any{"resource_kind": "documents", "actions": []string{"write"}}}}
+		}, because: "carries non-read"},
 		{name: "resolved by a receipt", edit: func(doc map[string]any) {
 			declared := marker(doc)
 			declared["recovery"], declared["max_attempts"], declared["retryable_codes"] = "RECOVERY_RECEIPT", 1, []any{}
@@ -319,4 +325,16 @@ func TestAPreparedGetIsHeldToBeingARead(t *testing.T) {
 	deleted.Operation.Spelling = "DELETE /v1/items"
 	_, err = runnable.EncodePrepared(deleted)
 	require.ErrorIs(t, err, runnable.ErrInvalid)
+}
+
+func TestRouteMarkerWithOptionalWrite(t *testing.T) {
+	policy := json.RawMessage(`{"requires":[{"resource_kind":"documents","actions":["read"]}],"carries":[{"resource_kind":"documents","actions":["write"]}]}`)
+	_, err := runnable.RouteMarker("GET", "/history", policy, "releases", "history", "History")
+	require.ErrorIs(t, err, runnable.ErrNotDerivable)
+	raw, err := runnable.RouteMarker("POST", "/history", policy, "releases", "history", "History")
+	require.NoError(t, err)
+	spec, err := runnable.OperationFromOpenAPIMarker(raw, "POST /history")
+	require.NoError(t, err)
+	require.Equal(t, runnablev1.ToolExposure_EFFECT_MUTATION, spec.Tool.Effect)
+	require.Equal(t, []string{"read"}, spec.InvokeScopes[0].Actions)
 }

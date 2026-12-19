@@ -21,6 +21,7 @@ func TestPolicyCarriesADerivedSpecIntoAPreparedBinding(t *testing.T) {
 	require.NoError(t, err)
 
 	binding := connectBinding()
+	binding.ToolPublished = true
 	binding.Operation.Spelling = applyText
 	binding.Call.Route = &runnablev1.PreparedCall_Connect{Connect: &runnablev1.ConnectProcedure{Procedure: applyText}}
 	binding.Policy = spec.Policy()
@@ -39,6 +40,7 @@ func TestPolicyCarriesADerivedSpecIntoAPreparedBinding(t *testing.T) {
 	restSpec, err := runnable.OperationFromOpenAPIMarker(marker, restSpelling)
 	require.NoError(t, err)
 	rest := restBinding()
+	rest.ToolPublished = true
 	rest.Policy = restSpec.Policy()
 	delivered, err = runnable.DecodePrepared(encoded(t, rest))
 	require.NoError(t, err)

@@ -28,7 +28,7 @@ func hopPolicyFile(t *testing.T) protoreflect.FileDescriptor {
 		Syntax:     proto.String("proto3"),
 		Dependency: []string{"google/protobuf/descriptor.proto"},
 		MessageType: []*descriptorpb.DescriptorProto{
-			message("Policy", repeated(named("requires", 1, tMessage, ".authority.hop.v1.Requirement")), scalar("any_checked_caller", 2, tBool)),
+			message("Policy", repeated(named("requires", 1, tMessage, ".authority.hop.v1.Requirement")), scalar("any_checked_caller", 2, tBool), repeated(named("carries", 3, tMessage, ".authority.hop.v1.Requirement"))),
 			{Name: proto.String("Requirement"), Field: []*descriptorpb.FieldDescriptorProto{
 				scalar("resource_kind", 1, tString), {Name: proto.String("actions"), Number: proto.Int32(2), Label: label, Type: tString.Enum(), JsonName: proto.String("actions")}}},
 		},
@@ -52,18 +52,25 @@ type requirement struct {
 // unknown bytes a reader without the Go type sees.
 func hopMethod(t *testing.T, policyFile protoreflect.FileDescriptor, name string, anyChecked bool, requires ...requirement) *descriptorpb.MethodDescriptorProto {
 	t.Helper()
+	return hopMethodWithCarries(t, policyFile, name, anyChecked, requires, nil)
+}
+
+func hopMethodWithCarries(t *testing.T, policyFile protoreflect.FileDescriptor, name string, anyChecked bool, requires, carries []requirement) *descriptorpb.MethodDescriptorProto {
+	t.Helper()
 	policyType := dynamicpb.NewMessageType(policyFile.Messages().ByName("Policy"))
 	policy := policyType.New()
-	requiresField := policy.Descriptor().Fields().ByName("requires")
-	list := policy.Mutable(requiresField).List()
-	for _, r := range requires {
-		entry := list.NewElement().Message()
-		entry.Set(entry.Descriptor().Fields().ByName("resource_kind"), protoreflect.ValueOfString(r.kind))
-		actions := entry.Mutable(entry.Descriptor().Fields().ByName("actions")).List()
-		for _, action := range r.actions {
-			actions.Append(protoreflect.ValueOfString(action))
+	for field, requires := range map[protoreflect.Name][]requirement{"requires": requires, "carries": carries} {
+		requiresField := policy.Descriptor().Fields().ByName(field)
+		list := policy.Mutable(requiresField).List()
+		for _, r := range requires {
+			entry := list.NewElement().Message()
+			entry.Set(entry.Descriptor().Fields().ByName("resource_kind"), protoreflect.ValueOfString(r.kind))
+			actions := entry.Mutable(entry.Descriptor().Fields().ByName("actions")).List()
+			for _, action := range r.actions {
+				actions.Append(protoreflect.ValueOfString(action))
+			}
+			list.Append(protoreflect.ValueOfMessage(entry))
 		}
-		list.Append(protoreflect.ValueOfMessage(entry))
 	}
 	if anyChecked {
 		policy.Set(policy.Descriptor().Fields().ByName("any_checked_caller"), protoreflect.ValueOfBool(true))
@@ -102,8 +109,7 @@ func hopFilesFor(t *testing.T, spec fileSpec) *protoregistry.Files {
 	return files
 }
 
-// A method declaring only its authority policy is an operation and a tool:
-// the owner adds nothing. A read recomputes with no receipt at all.
+// A read derives candidate metadata and recomputes without a receipt.
 func TestAMethodDeclaringOnlyItsAuthorityPolicyIsAReadTool(t *testing.T) {
 	files := hopFiles(t, hopMethod(t, hopPolicyFile(t), "ApplyText", false, requirement{"documents", []string{"read"}}))
 	pkg, spec, err := runnable.PackageFromMethod(files, ingestLocation(), ingestOwner(), applyText)
@@ -223,6 +229,7 @@ func TestARecomputedOperationCarriesNoReceipt(t *testing.T) {
 func preparedFor(t *testing.T, spec *runnable.OperationSpec) *runnablev1.PreparedBinding {
 	t.Helper()
 	binding := bindingFor(spec)
+	binding.ToolPublished = true
 	binding.Schema = runnable.PreparedSchema
 	encoded, err := runnable.EncodePrepared(binding)
 	require.NoError(t, err)
@@ -408,4 +415,59 @@ func TestASubmittedOperationKeepsItsLookupScopes(t *testing.T) {
 	binding.Authority.LookupScopes = nil
 	_, err = runnable.PrepareBinding(binding, pkg)
 	require.ErrorIs(t, err, runnable.ErrInvalid)
+}
+
+func TestOptionalWritesPreventReadInferenceWithoutExpandingGrants(t *testing.T) {
+	for _, action := range []string{"write", "read"} {
+		method := hopMethodWithCarries(t, hopPolicyFile(t), "ApplyText", false, []requirement{{"documents", []string{"read"}}}, []requirement{{"content", []string{action}}})
+		_, spec, err := runnable.PackageFromMethod(hopFiles(t, method), ingestLocation(), ingestOwner(), applyText)
+		require.NoError(t, err)
+		require.Len(t, spec.InvokeScopes, 1)
+		require.Equal(t, "documents", spec.InvokeScopes[0].ResourceKind)
+		if action == "write" {
+			require.Equal(t, runnablev1.ToolExposure_EFFECT_MUTATION, spec.Tool.Effect)
+			require.Equal(t, basev1.RunnableExecution_RECOVERY_RECEIPT, spec.Recovery)
+			require.EqualValues(t, 1, spec.MaxAttempts)
+		} else {
+			require.Equal(t, runnablev1.ToolExposure_EFFECT_READ_ONLY, spec.Tool.Effect)
+		}
+	}
+}
+
+func TestExplicitReadMustAgreeWithAuthority(t *testing.T) {
+	read := []requirement{{"documents", []string{"read"}}}
+	write := []requirement{{"documents", []string{"write"}}}
+	for _, tc := range []struct {
+		name                           string
+		requires, carries              []requirement
+		anyChecked, recompute, invalid bool
+	}{
+		{name: "explicit read requires write", requires: write, invalid: true},
+		{name: "recompute requires write", requires: write, recompute: true, invalid: true},
+		{name: "recompute carries write", requires: read, carries: write, recompute: true, invalid: true},
+		{name: "explicit read requires read", requires: read},
+		{name: "any checked caller has no conflicting action", anyChecked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			method := hopMethodWithCarries(t, hopPolicyFile(t), "ApplyText", tc.anyChecked, tc.requires, tc.carries)
+			declared := declaredOperation()
+			declared.LookupMethod, declared.LookupScopes = "", nil
+			declared.InvokeScopes[0].Actions = []string{"read"}
+			if tc.recompute {
+				declared.Recovery = basev1.RunnableExecution_RECOVERY_RECOMPUTE
+			} else {
+				declared.Tool = exposedTool()
+				declared.Tool.Effect = runnablev1.ToolExposure_EFFECT_READ_ONLY
+			}
+			proto.SetExtension(method.Options, runnablev1.E_Operation, declared)
+			_, spec, err := runnable.PackageFromMethod(hopFiles(t, method), ingestLocation(), ingestOwner(), applyText)
+			if tc.invalid {
+				require.ErrorIs(t, err, runnable.ErrInvalid)
+				require.ErrorContains(t, err, "non-read permissions")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, runnablev1.ToolExposure_EFFECT_READ_ONLY, spec.Tool.Effect)
+		})
+	}
 }

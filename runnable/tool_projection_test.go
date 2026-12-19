@@ -29,6 +29,7 @@ func projectionFixture(t *testing.T, spelling string) *runnablev1.ToolProjection
 func projectedBinding(t *testing.T) *runnablev1.PreparedBinding {
 	t.Helper()
 	binding := connectBinding()
+	binding.ToolPublished = true
 	binding.Contract.Input.Fields = []*basev1.RunnableField{
 		{Name: "operation_code", Type: basev1.RunnableField_STRING},
 		{Name: "input_json", Type: basev1.RunnableField_STRING},
@@ -94,6 +95,10 @@ func TestToolProjectionRoundTripsEveryField(t *testing.T) {
 
 func TestToolProjectionDoesNotRequireDirectMethodExposure(t *testing.T) {
 	binding := projectedBinding(t)
+	binding.ToolPublished = false
+	_, err := runnable.ToolsFromProjection(binding, projectionFixture(t, "snake_case"))
+	require.ErrorIs(t, err, runnable.ErrNotATool)
+	binding.ToolPublished = true
 	require.Nil(t, binding.Policy.Tool)
 	require.NoError(t, runnable.VerifyPrepared(binding))
 	direct, err := runnable.ToolFromPrepared(binding)

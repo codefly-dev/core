@@ -1,6 +1,7 @@
 package runnable
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -8,6 +9,9 @@ import (
 	runnablev1 "github.com/codefly-dev/core/generated/go/codefly/runnable/v1"
 	"google.golang.org/protobuf/proto"
 )
+
+// ErrNotATool identifies a valid execution binding its owner has not published for agents.
+var ErrNotATool = errors.New("operation is not published as a tool")
 
 // ValidateToolExposure checks an explicit exposure without inferring effects
 // from scopes, names or transports. Nil is valid for a non-tool operation.
@@ -41,7 +45,7 @@ func validateToolMetadata(name, description string, effect runnablev1.ToolExposu
 }
 
 // ToolFromPrepared verifies the entire prepared binding before projecting its
-// exposure. Every runnable is a tool: a binding whose policy names no tool is
+// exposure. Only an owner-published binding may be exposed. If unnamed it is
 // presented from its operation (preparedTool), read-only exactly when it
 // recomputes. The returned copy carries no route, credential or scope. Consumers
 // obtain schemas from that same binding's Contract and freeze its identity at
@@ -50,6 +54,9 @@ func validateToolMetadata(name, description string, effect runnablev1.ToolExposu
 func ToolFromPrepared(binding *runnablev1.PreparedBinding) (*runnablev1.ToolExposure, error) {
 	if err := VerifyPrepared(binding); err != nil {
 		return nil, err
+	}
+	if !binding.GetToolPublished() {
+		return nil, ErrNotATool
 	}
 	if binding.GetPolicy().GetTool() == nil {
 		return preparedTool(binding), nil

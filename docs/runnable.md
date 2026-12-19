@@ -359,7 +359,7 @@ An owner is called with JSON: a gRPC owner on its Connect endpoint, a REST owner
 on its real route, so no protobuf descriptor is delivered to a caller.
 
 A unary operation an owner service already publishes becomes a Runnable by
-derivation, not by authoring, and **every Runnable is a tool**. The contract
+derivation. Its owner separately chooses whether to publish it as a tool. The contract
 follows from the payloads the owner already describes. Nothing is written
 twice, so the published message and the bounded contract cannot drift apart.
 
@@ -369,10 +369,15 @@ A gRPC method that declares its authority policy — the
 `authority.hop.v1.policy` option every method served behind the authority hop
 already carries — is derived with **no runnable option at all**
 (`runnable.OperationForMethod`, `runnable.DefaultOperation`). Its effect is
-read from the actions the policy requires, because that is what the hop lets
-a call through holding:
+derived from both required actions (`requires`) and optional actions
+(`carries`). A method that can write on some calls defaults to a mutation.
+Optional permissions never expand the derived invoke scopes. An explicit
+read-only effect or a read implied by `RECOVERY_RECOMPUTE` conflicts with
+any non-read action in either list, even if the operation requests only read
+scopes. `any_checked_caller` alone cannot imply a read, but it names no
+actions that would contradict an explicit read.
 
-| The policy requires | Effect | Recovery | Authority | Attempts |
+| Required and optional actions | Effect | Recovery | Authority | Attempts |
 |---|---|---|---|---|
 | only `read`, on every kind | `EFFECT_READ_ONLY` | `RECOVERY_RECOMPUTE`: no receipt, no lookup scopes, no lookup method | invoke = the required scopes | 3, on `UNAVAILABLE` |
 | anything else | `EFFECT_MUTATION` | `RECOVERY_RECEIPT` | invoke = the required scopes; no lookup scopes — a receipt is read under the invoke scopes, by the identity that made the effect | 1 |
@@ -394,21 +399,14 @@ The audience is the owner's module unless `ServiceOwner.Audience` names
 another. The tool is presented from the method itself: its name, its leading
 doc comment, and the effect above.
 
-**Who reaches an operation is a matter of grants, not of derivation.** Every
-operation is a tool, and a tool is offered to a person only when the person's
-grants cover its binding: a caller mints the call's Work Context from the
-person's own authority, narrowed to the binding, and the hop refuses a call
-that does not hold what the method requires. A runtime-only or administrative
-operation therefore derives like any other and never reaches a person who is
-not granted it; derivation applies no visibility heuristic of its own. The
-one structural exclusion is a receipt lookup — a method another operation of
-its service names as its `lookup_method`, or one spelled `Lookup<Op>` beside a
-method `<Op>`: it is recovery's, so it is never derived. Hand-marked
-operations derive as they always did, and are tools too.
+**Tool publication is opt-in.** Owners select operations in
+`contracts.codefly.yaml`. A workflow can still execute an unpublished operation
+through its own binding. The caller needs current grants for every call.
+Recovery uses receipt lookups internally, so default derivation skips a method
+named by a sibling's `lookup_method` or spelled `Lookup<Op>` beside `<Op>`.
 
-`codefly.runnable.v1.exclude` keeps a method from being derived, for an
-operation no agent may ever call whatever its grants; it is refused beside an
-operation option. A
+`codefly.runnable.v1.exclude` removes the operation from derivation altogether.
+It conflicts with the explicit operation option. A
 policy requiring nothing (`any_checked_caller`) has no authority to mint a
 call's capability from, and a stream is not one finite call: both, and a
 payload outside the profile, answer `ErrNotDerivable`, a notice the generator
@@ -977,19 +975,23 @@ half core implements, which is what the runtime builds its own half against.
 - **Orchestration** owns registration, activation, tasks, attempts and
   receipts, translating the binding into its own compute contract.
 
-### Every runnable is a tool
+### Owner-published tools
 
-A Runnable is a discoverable tool by definition. `Operation.tool` (or the same
-`tool` object in the `x-codefly-operation` marker) is presentation only: a
-stable `name`, a bounded `description` and an explicit `effect`. A derivation
-fills it when the owner writes none — the method's name and leading doc
-comment, or the REST operation's `operationId` and description — with the
-effect from the authority policy, and read-only exactly when the operation
-recomputes. A binding delivered without one is presented from its operation
-spelling by `ToolFromPrepared`, as a mutation unless it recomputes. An empty
-exposure or an unspecified effect is invalid; HTTP verbs, scope names, receipt
-support and idempotence never classify a mutation as read-only, and a
-recomputed operation can never be presented as a mutation.
+`PreparedBinding.tool_published` records the owner's selection of a specific
+service, endpoint and operation. Binding verification and execution still work
+when the flag is absent or false. Both `ToolFromPrepared` and
+`ToolsFromProjection` return `ErrNotATool` in that case, even when
+`policy.tool` is populated. Consumers should skip those entries during
+discovery and refuse attempts to invoke them as tools. Treat invalid bindings
+as errors.
+
+`Operation.tool` describes a candidate with a name, description and effect.
+Derivation fills missing metadata from the method or OpenAPI route. An
+explicitly published binding without metadata uses the operation spelling
+and defaults to a mutation unless recovery is recompute. An unspecified
+effect on a supplied tool is invalid. Publication changes neither the
+contract digest nor the permissions needed for a call. Authenticate the
+full binding, including the publication flag.
 
 The input/output schema remains the operation's derived `RunnableContract`.
 `OperationSpec.Tool` retains exposure during derivation, and a prepared binding
@@ -1080,8 +1082,8 @@ and refuses names colliding with that binding's direct `policy.tool` exposure.
 It returns detached `ProjectedTool` messages. `TestToolProjectionRoundTripsEveryField`
 holds both JSON fixtures, delivery and extraction to the schema's field list,
 including every nested projection field, as `TestPolicyRoundTripsEveryField`
-does for policy. A valid projection may accompany a binding with `policy.tool`
-absent: the generic method is still a tool, presented from its operation, and
+does for policy. A projection may accompany a published binding with `policy.tool`
+absent. The generic method takes its name from its operation, and
 its name is taken against the projection's. Its effect does not classify the
 projected tools.
 

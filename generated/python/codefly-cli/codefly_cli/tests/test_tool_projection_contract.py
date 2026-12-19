@@ -1,11 +1,21 @@
 import pathlib
 import unittest
 
-from codefly.runnable.v1 import projection_pb2
+from codefly.runnable.v1 import prepared_pb2, projection_pb2
 from google.protobuf import json_format
 
 
 class ToolProjectionContractTest(unittest.TestCase):
+    def test_publication_is_independent_of_candidate_metadata(self):
+        binding = prepared_pb2.PreparedBinding()
+        binding.policy.tool.name = "inspect_item"
+        self.assertFalse(binding.tool_published)
+        binding.tool_published = True
+        for preserve in (True, False):
+            encoded = json_format.MessageToJson(binding, preserving_proto_field_name=preserve)
+            decoded = json_format.Parse(encoded, prepared_pb2.PreparedBinding())
+            self.assertTrue(decoded.tool_published)
+
     def test_both_json_spellings_round_trip_every_projection_field(self):
         root = pathlib.Path(__file__).resolve().parents[5]
         fixtures = root / "runnable" / "testdata" / "tool-projection"

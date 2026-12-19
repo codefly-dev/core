@@ -142,8 +142,8 @@ type Operation struct {
 	// a caller that assumed wrongly either abandons work that is still running or
 	// waits for a reply that was never going to come.
 	Completion v1.RunnableExecution_Completion `protobuf:"varint,12,opt,name=completion,proto3,enum=codefly.base.v1.RunnableExecution_Completion" json:"completion,omitempty"`
-	// tool is how the operation is presented as a tool. Every Runnable is a
-	// tool; this only names and describes it. A derivation fills it from the
+	// tool describes the candidate tool. PreparedBinding.tool_published
+	// records the owner's selection. A derivation fills metadata from the
 	// method's own name, its leading doc comment and its effect when the owner
 	// writes none, so a delivered policy always carries it. Presence never grants
 	// a caller authority to discover or invoke it: the host still checks
@@ -550,8 +550,7 @@ var (
 	// optional codefly.runnable.v1.Operation operation = 51003;
 	E_Operation = &file_codefly_runnable_v1_options_proto_extTypes[0]
 	// exclude keeps a method that declares an authority policy from being
-	// derived as a Runnable, and therefore as a tool: an operation no agent may
-	// ever call. It is the one per-method word a derivation needs, and it is
+	// derived as a Runnable at all, including for workflows. It is
 	// refused beside an operation option, which would say the opposite.
 	//
 	// optional bool exclude = 51004;

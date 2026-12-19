@@ -17,15 +17,17 @@ func exposedTool() *runnablev1.ToolExposure {
 }
 
 func TestToolExposureHasNoImplicitEffectOrExposure(t *testing.T) {
-	// Every runnable is a tool. A binding whose policy names none is presented
-	// from its operation, and an unstated recovery is a receipt, so a mutation:
-	// omission is never read-only.
-	unnamed, err := runnable.DecodePrepared(encoded(t, connectBinding()))
-	require.NoError(t, err)
-	presented, err := runnable.ToolFromPrepared(unnamed)
-	require.NoError(t, err)
-	require.Equal(t, runnablev1.ToolExposure_EFFECT_MUTATION, presented.GetEffect())
-	require.NoError(t, runnable.ValidateToolExposure(presented))
+	for _, withMetadata := range []bool{false, true} {
+		b := connectBinding()
+		if withMetadata {
+			b.Policy.Tool = exposedTool()
+		}
+		delivered, err := runnable.DecodePrepared(encoded(t, b))
+		require.NoError(t, err)
+		tool, err := runnable.ToolFromPrepared(delivered)
+		require.ErrorIs(t, err, runnable.ErrNotATool)
+		require.Nil(t, tool)
+	}
 	tests := map[string]func(*runnablev1.ToolExposure){
 		"empty":                func(v *runnablev1.ToolExposure) { *v = runnablev1.ToolExposure{} },
 		"omitted effect":       func(v *runnablev1.ToolExposure) { v.Effect = runnablev1.ToolExposure_EFFECT_UNSPECIFIED },
@@ -42,6 +44,7 @@ func TestToolExposureHasNoImplicitEffectOrExposure(t *testing.T) {
 	for name, change := range tests {
 		t.Run(name, func(t *testing.T) {
 			for _, b := range []*runnablev1.PreparedBinding{connectBinding(), restBinding()} {
+				b.ToolPublished = true
 				b.Policy.Tool = exposedTool()
 				change(b.Policy.Tool)
 				_, err := runnable.EncodePrepared(b)
@@ -66,6 +69,7 @@ func TestToolExposureSurvivesBothDeclarationFormsAndPreparedDelivery(t *testing.
 	require.NoError(t, err)
 	require.True(t, proto.Equal(declared.Tool, restSpec.Tool))
 	for _, b := range []*runnablev1.PreparedBinding{connectBinding(), restBinding()} {
+		b.ToolPublished = true
 		b.Policy.Tool = exposedTool()
 		delivered, err := runnable.DecodePrepared(encoded(t, b))
 		require.NoError(t, err)
@@ -85,6 +89,7 @@ func TestToolExposureSurvivesBothDeclarationFormsAndPreparedDelivery(t *testing.
 
 func TestReadOnlyRequiresExplicitOwnerDeclaration(t *testing.T) {
 	b := connectBinding()
+	b.ToolPublished = true
 	b.Policy.Tool = exposedTool()
 	// Scope and method spellings are unchanged; only the explicit effect decides.
 	b.Policy.Tool.Effect = runnablev1.ToolExposure_EFFECT_READ_ONLY
