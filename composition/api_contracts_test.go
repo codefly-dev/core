@@ -382,7 +382,10 @@ func TestExplicitEmptyOpenAPIContract(t *testing.T) {
 	path := filepath.Join(dir, endpoint.Path)
 	writeFile(t, path, document)
 	require.NoError(t, ValidatePackageAPIContracts(dir, manifest, catalog))
-	require.NoError(t, ValidateEmptyOpenAPIPaths([]byte(strings.Replace(document, `"openapi":"3.1.0"`, `"swagger":"2.0"`, 1))))
+	require.NoError(t, ValidateOpenAPIRoutes([]byte(strings.Replace(document, `"openapi":"3.1.0"`, `"swagger":"2.0"`, 1)), endpoint.Routes))
+	nonempty := []APIContractRoute{{Method: "GET", Path: "/example"}}
+	require.Error(t, ValidateOpenAPIRoutes([]byte(document), nonempty))
+	require.NoError(t, ValidateOpenAPIRoutes([]byte(strings.Replace(document, `"paths":{}`, `"paths":{"/example":{"get":{}}}`, 1)), nonempty))
 	for _, bad := range []string{
 		`{}`, document + "{}",
 		strings.Replace(document, `,"paths":{}`, "", 1),

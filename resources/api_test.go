@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/codefly-dev/core/resources"
@@ -98,6 +99,29 @@ func TestLoadRestAPIRequiresExplicitPaths(t *testing.T) {
 	for _, doc := range []string{`{"swagger":"2.0"}`, `{"swagger":"2.0","paths":null}`} {
 		require.NoError(t, os.WriteFile(path, []byte(doc), 0600))
 		_, err := resources.LoadRestAPI(t.Context(), &path)
+		require.Error(t, err)
+	}
+}
+
+func TestOpenAPIRejectsAmbiguousPathsBeforeExtraction(t *testing.T) {
+	const empty = `"paths":{}`
+	const populated = `"paths":{"/example":{"get":{}}}`
+	for _, key := range []string{"paths", "Paths"} {
+		second := strings.Replace(populated, "paths", key, 1)
+		for _, fields := range []string{empty + "," + second, second + "," + empty, populated + "," + strings.Replace(empty, "paths", key, 1), strings.Replace(empty, "paths", key, 1) + "," + populated} {
+			_, err := resources.ParseOpenAPI([]byte(`{"swagger":"2.0","info":{"title":"API","version":"1"},` + fields + `}`))
+			require.Error(t, err, fields)
+		}
+	}
+}
+
+func TestParseOpenAPIPreservesYAML(t *testing.T) {
+	const doc = "swagger: '2.0'\ninfo: {title: API, version: '1'}\npaths:\n  /example:\n    get: {}\n"
+	parsed, err := resources.ParseOpenAPI([]byte(doc))
+	require.NoError(t, err)
+	require.NotNil(t, parsed.Paths.Paths["/example"].Get)
+	for _, key := range []string{"paths", "Paths"} {
+		_, err := resources.ParseOpenAPI([]byte(doc + key + ": {}\n"))
 		require.Error(t, err)
 	}
 }

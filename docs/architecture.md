@@ -77,6 +77,7 @@ interface endpoint under `contracts/api/`, catalogued in
 An OpenAPI endpoint with no operations publishes an explicit `"paths": {}`
 in its digest-bound source and `"routes": []` in the catalog. A missing document,
 absent routes or an unrecognized operation cannot stand in for that declaration.
+Readers reject repeated or case-conflicting `paths` keys before extracting routes.
 Upgrade readers before publishing empty route lists. Older readers require at
 least one route. Nonempty catalogs keep their existing encoding.
 Consumers generate clients from the package, never from a checkout of the

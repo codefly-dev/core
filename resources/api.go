@@ -237,6 +237,9 @@ func ToTCPAPI(tcp *basev1.TcpAPI) *basev1.API {
 /* Helpers */
 
 func ParseOpenAPI(spec []byte) (*openapispec.Swagger, error) {
+	if err := checkOpenAPIPaths(spec); err != nil {
+		return nil, err
+	}
 	analyzed, err := openapiloads.Analyzed(spec, "2.0")
 	if err != nil {
 		return nil, err
