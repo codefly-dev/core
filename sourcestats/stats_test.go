@@ -2,6 +2,7 @@ package sourcestats
 
 import (
 	"errors"
+	"math"
 	"os"
 	"reflect"
 	"strings"
@@ -186,6 +187,28 @@ func TestWhichFilesAreTests(t *testing.T) {
 		if got := testFile(name); got != want {
 			t.Errorf("%s: a test %v, want %v", name, got, want)
 		}
+	}
+}
+
+func TestValidateRequiresAListAndRepresentableTotal(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		rows  []Language
+		valid bool
+	}{
+		{"missing list", nil, false},
+		{"empty tree", []Language{}, true},
+		{"maximum", []Language{{Language: "go", Handwritten: math.MaxInt - 1}, {Language: "rust", Tests: 1}}, true},
+		{"across categories", []Language{{Language: "go", Handwritten: math.MaxInt, Generated: 1}}, false},
+		{"across languages", []Language{{Language: "go", Handwritten: math.MaxInt}, {Language: "rust", Handwritten: 1}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stats := Stats{Schema: SchemaV1, Languages: tc.rows}
+			err := stats.Validate()
+			if tc.valid && err != nil || !tc.valid && !errors.Is(err, ErrInvalid) {
+				t.Fatalf("Validate() = %v, want valid = %t", err, tc.valid)
+			}
+		})
 	}
 }
 
