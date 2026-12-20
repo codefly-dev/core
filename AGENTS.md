@@ -187,7 +187,7 @@ carried here:
   a real finding from an escape hatch that would only make it green.
 - `release-core` — cutting a version, and why the tag is never made by hand.
 
-## Workflow
+## Workflow — [Upstream first](README.md#upstream-first)
 
 - Branch and PR; never commit to `main`. Conventional Commits for the title.
 - Agent protocol changes update `agents/contract/contract.json`; releases report

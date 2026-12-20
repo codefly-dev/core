@@ -23,6 +23,10 @@ endpoints it actually needs. Both are data, so the CLI, the runtime agents and
 the Kubernetes renderers evaluate the same predicate instead of each inventing
 one.
 
+When an agent attaches a contract with `resources.NewAPI`, Core preserves
+readiness, liveness and startup probes and validates them against the API
+kind supplied by the contract. An omitted health block stays absent.
+
 ```yaml
 # service.codefly.yaml — the producer
 endpoints:

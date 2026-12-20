@@ -21,12 +21,18 @@ func NewAPI(_ context.Context, endpoint *Endpoint, api *basev1.API) (*basev1.End
 	if endpoint == nil {
 		return nil, fmt.Errorf("endpoint is nil")
 	}
+	kind := APIString(api)
+	health, err := endpoint.Health.Proto(kind)
+	if err != nil {
+		return nil, fmt.Errorf("endpoint %q health: %w", endpoint.Name, err)
+	}
 	return &basev1.Endpoint{
 		Module:     endpoint.Module,
 		Service:    endpoint.Service,
 		Name:       endpoint.Name,
-		Api:        APIString(api),
+		Api:        kind,
 		ApiDetails: api,
+		Health:     health,
 		// All THREE axes, because an endpoint is not described by reach alone:
 		// visibility is who may call, exposure is whether an address reachable
 		// from outside the workspace is asked for, and location is where the
