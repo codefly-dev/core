@@ -65,3 +65,28 @@ func TestNewAPICarriesEveryAxisOfTheDeclaration(t *testing.T) {
 			"an endpoint produced by NewAPI must be one this package accepts")
 	}
 }
+
+func TestNewAPIPreservesHealthWithContract(t *testing.T) {
+	_, endpoints := loadReadinessService(t, "generated", "saas")
+	grpc := endpointNamed(t, endpoints, standards.GRPC)
+	declared := resources.EndpointFromProto(grpc)
+	contract := resources.ToGrpcAPI(&basev1.GrpcAPI{Package: "accounts.v1"})
+	for _, kind := range []resources.ProbeKind{resources.ProbeKindGRPCHealth, resources.ProbeKindTransport} {
+		t.Run(string(kind), func(t *testing.T) {
+			declared.Health.Readiness = &resources.Probe{Kind: kind}
+			got, err := resources.NewAPI(t.Context(), declared, contract)
+			require.NoError(t, err)
+			require.Same(t, contract, got.ApiDetails)
+			require.Equal(t, declared.Health, resources.HealthFromProto(got.Health))
+			require.True(t, resources.PlanEndpointProbes(got).ReadinessDeclared)
+		})
+	}
+}
+
+func TestNewAPIValidatesHealthAgainstEmittedAPI(t *testing.T) {
+	_, endpoints := loadReadinessService(t, "generated", "saas")
+	declared := resources.EndpointFromProto(endpointNamed(t, endpoints, standards.GRPC))
+	got, err := resources.NewAPI(t.Context(), declared, resources.ToHTTPAPI(&basev1.HttpAPI{}))
+	require.ErrorContains(t, err, "endpoint \"grpc\" health: readiness:")
+	require.Nil(t, got)
+}
