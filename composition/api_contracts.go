@@ -1,6 +1,7 @@
 package composition
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -33,7 +34,7 @@ type APIContractEndpoint struct {
 	Path     string               `json:"path"`    // same as ProvidedAPIContract.Path
 	Digest   string               `json:"digest"`
 	Services []APIContractService `json:"services,omitempty"` // protobuf only
-	Routes   []APIContractRoute   `json:"routes,omitempty"`   // openapi only
+	Routes   []APIContractRoute   `json:"routes,omitzero"`    // openapi only
 }
 
 type APIContractService struct {
@@ -158,8 +159,8 @@ func (endpoint APIContractEndpoint) validate() error {
 			return fmt.Errorf("%s protobuf contract must not declare routes", label)
 		}
 	case APIContractKindOpenAPI:
-		if len(endpoint.Routes) == 0 {
-			return fmt.Errorf("%s openapi contract must declare at least one route", label)
+		if endpoint.Routes == nil {
+			return fmt.Errorf("%s openapi contract must declare routes, including [] for explicit empty paths", label)
 		}
 		if len(endpoint.Services) != 0 {
 			return fmt.Errorf("%s openapi contract must not declare services", label)
@@ -209,6 +210,68 @@ func (c *APIContractCatalog) CanonicalBytes() ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
+// ValidateEmptyOpenAPIPaths checks the source behind an explicitly empty
+// route list. A parser returning no recognized operations is insufficient.
+func ValidateEmptyOpenAPIPaths(data []byte) error {
+	if !json.Valid(data) {
+		return fmt.Errorf("invalid OpenAPI JSON")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
+		return fmt.Errorf("OpenAPI document must be an object")
+	}
+	fields := map[string]json.RawMessage{}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		name := key.(string) // json.Valid and the opening delimiter guarantee an object key.
+		if name != "paths" && strings.EqualFold(name, "paths") {
+			return fmt.Errorf("noncanonical OpenAPI field %q conflicts with paths", name)
+		}
+		if _, seen := fields[name]; seen {
+			return fmt.Errorf("duplicate OpenAPI field %q", name)
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return err
+		}
+		fields[name] = value
+	}
+	var paths map[string]json.RawMessage
+	if err := json.Unmarshal(fields["paths"], &paths); err != nil || paths == nil || len(paths) != 0 {
+		return fmt.Errorf("empty routes require an explicit empty OpenAPI paths object")
+	}
+	var info struct {
+		Title   string `json:"title"`
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(fields["info"], &info); err != nil || strings.TrimSpace(info.Title) == "" || strings.TrimSpace(info.Version) == "" {
+		return fmt.Errorf("empty routes require OpenAPI info.title and info.version")
+	}
+	swagger, hasSwagger := fields["swagger"]
+	openapi, hasOpenAPI := fields["openapi"]
+	if hasSwagger == hasOpenAPI {
+		return fmt.Errorf("expected exactly one swagger or openapi version")
+	}
+	var version string
+	if hasSwagger {
+		if err := json.Unmarshal(swagger, &version); err != nil || version != "2.0" {
+			return fmt.Errorf("expected Swagger 2.0")
+		}
+		return nil
+	}
+	if err := json.Unmarshal(openapi, &version); err != nil {
+		return err
+	}
+	parsed, err := semver.StrictNewVersion(version)
+	if err != nil || parsed.Major() != 3 || parsed.Minor() > 1 || parsed.Prerelease() != "" || parsed.Metadata() != "" {
+		return fmt.Errorf("expected OpenAPI 3.0.x or 3.1.x")
+	}
+	return nil
+}
+
 func APIContractDigest(data []byte) string {
 	digest := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(digest[:])
@@ -256,6 +319,11 @@ func ValidatePackageAPIContracts(moduleDir string, manifest *PackageManifest, ca
 		}
 		if digest := APIContractDigest(data); digest != endpoint.Digest {
 			return fmt.Errorf("%w: contract file %q digest %s does not match catalog digest %s", ErrContract, endpoint.Path, digest, endpoint.Digest)
+		}
+		if endpoint.Kind == APIContractKindOpenAPI && len(endpoint.Routes) == 0 {
+			if err := ValidateEmptyOpenAPIPaths(data); err != nil {
+				return fmt.Errorf("%w: %s: %v", ErrContract, endpoint.Path, err)
+			}
 		}
 	}
 	return nil

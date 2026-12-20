@@ -2,6 +2,8 @@ package resources_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/codefly-dev/core/resources"
@@ -89,4 +91,13 @@ func TestNewAPIValidatesHealthAgainstEmittedAPI(t *testing.T) {
 	got, err := resources.NewAPI(t.Context(), declared, resources.ToHTTPAPI(&basev1.HttpAPI{}))
 	require.ErrorContains(t, err, "endpoint \"grpc\" health: readiness:")
 	require.Nil(t, got)
+}
+
+func TestLoadRestAPIRequiresExplicitPaths(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "api.json")
+	for _, doc := range []string{`{"swagger":"2.0"}`, `{"swagger":"2.0","paths":null}`} {
+		require.NoError(t, os.WriteFile(path, []byte(doc), 0600))
+		_, err := resources.LoadRestAPI(t.Context(), &path)
+		require.Error(t, err)
+	}
 }

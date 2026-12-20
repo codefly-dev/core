@@ -141,6 +141,9 @@ func LoadRestAPI(ctx context.Context, f *string) (*basev1.RestAPI, error) {
 		return nil, w.Wrapf(err, "failed to parse openapi spec")
 	}
 
+	if openapi == nil || openapi.Paths == nil {
+		return nil, w.NewError("OpenAPI paths must be an object")
+	}
 	groupMap := make(map[string]*basev1.RestRouteGroup)
 	for path := range openapi.Paths.Paths {
 		var group *basev1.RestRouteGroup

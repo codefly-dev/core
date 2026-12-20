@@ -361,3 +361,44 @@ func TestAPIContractCatalogArchiveRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, catalog, loaded)
 }
+
+func TestExplicitEmptyOpenAPIContract(t *testing.T) {
+	dir := t.TempDir()
+	catalog := sampleCatalog()
+	catalog.Endpoints = catalog.Endpoints[1:]
+	endpoint := &catalog.Endpoints[0]
+	endpoint.Routes = []APIContractRoute{}
+	document := `{"openapi":"3.1.0","info":{"title":"Gateway API","version":"1"},"paths":{}}`
+	endpoint.Digest = APIContractDigest([]byte(document))
+	data, err := catalog.CanonicalBytes()
+	require.NoError(t, err)
+	writeFile(t, filepath.Join(dir, APIContractCatalogFileName), string(data))
+	loaded, err := LoadAPIContractCatalog(dir)
+	require.NoError(t, err)
+	require.Equal(t, catalog, loaded)
+	contract := ProvidedAPIContract{Endpoint: endpoint.Endpoint, Kind: endpoint.Kind, Package: endpoint.Package, Path: endpoint.Path, Digest: endpoint.Digest}
+	manifest := &PackageManifest{ArtifactRoots: []string{"contracts"}, Services: []ProvidedService{{Name: endpoint.Service, Endpoints: []string{endpoint.Endpoint}, APIContracts: []ProvidedAPIContract{contract}}}}
+	require.ErrorIs(t, ValidatePackageAPIContracts(dir, manifest, catalog), ErrContract)
+	path := filepath.Join(dir, endpoint.Path)
+	writeFile(t, path, document)
+	require.NoError(t, ValidatePackageAPIContracts(dir, manifest, catalog))
+	require.NoError(t, ValidateEmptyOpenAPIPaths([]byte(strings.Replace(document, `"openapi":"3.1.0"`, `"swagger":"2.0"`, 1))))
+	for _, bad := range []string{
+		`{}`, document + "{}",
+		strings.Replace(document, `,"paths":{}`, "", 1),
+		strings.Replace(document, `"paths":{}`, `"paths":null`, 1),
+		strings.Replace(document, `"paths":{}`, `"paths":[]`, 1),
+		strings.Replace(document, `"paths":{}`, `"paths":{"/payments":{"get":{}}}`, 1),
+		strings.Replace(document, `"paths":{}`, `"paths":{"/hidden":{}},"paths":{}`, 1),
+		strings.Replace(document, `"openapi":"3.1.0",`, "", 1),
+		strings.Replace(document, `"openapi"`, `"swagger":"2.0","openapi"`, 1),
+		strings.Replace(document, "3.1.0", "3.0.invalid", 1),
+		strings.Replace(document, "Gateway API", "", 1),
+		strings.Replace(document, `"paths":{}`, `"paths":{},"Paths":{"/other":{"get":{}}}`, 1),
+	} {
+		writeFile(t, path, bad)
+		endpoint.Digest = APIContractDigest([]byte(bad))
+		manifest.Services[0].APIContracts[0].Digest = endpoint.Digest
+		require.ErrorIs(t, ValidatePackageAPIContracts(dir, manifest, catalog), ErrContract, bad)
+	}
+}
