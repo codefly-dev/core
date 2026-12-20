@@ -74,6 +74,12 @@ release artifacts, usage completeness requirements, and delivery ownership.
 A module package carries the descriptor set and OpenAPI document of every
 interface endpoint under `contracts/api/`, catalogued in
 `contracts/api/catalog.codefly.json` (`codefly/module-api-contracts/v1`).
+An OpenAPI endpoint with no operations publishes an explicit `"paths": {}`
+in its digest-bound source and `"routes": []` in the catalog. A missing document,
+absent routes or an unrecognized operation cannot stand in for that declaration.
+Readers reject repeated or case-conflicting `paths` keys before extracting routes.
+Upgrade readers before publishing empty route lists. Older readers require at
+least one route. Nonempty catalogs keep their existing encoding.
 Consumers generate clients from the package, never from a checkout of the
 producing repository. The module `interface` block is the authoritative export
 boundary: only its endpoints are exported and graphed across modules.

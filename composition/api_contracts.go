@@ -33,7 +33,7 @@ type APIContractEndpoint struct {
 	Path     string               `json:"path"`    // same as ProvidedAPIContract.Path
 	Digest   string               `json:"digest"`
 	Services []APIContractService `json:"services,omitempty"` // protobuf only
-	Routes   []APIContractRoute   `json:"routes,omitempty"`   // openapi only
+	Routes   []APIContractRoute   `json:"routes,omitzero"`    // openapi only
 }
 
 type APIContractService struct {
@@ -158,8 +158,8 @@ func (endpoint APIContractEndpoint) validate() error {
 			return fmt.Errorf("%s protobuf contract must not declare routes", label)
 		}
 	case APIContractKindOpenAPI:
-		if len(endpoint.Routes) == 0 {
-			return fmt.Errorf("%s openapi contract must declare at least one route", label)
+		if endpoint.Routes == nil {
+			return fmt.Errorf("%s openapi contract must declare routes, including [] for explicit empty paths", label)
 		}
 		if len(endpoint.Services) != 0 {
 			return fmt.Errorf("%s openapi contract must not declare services", label)
@@ -209,6 +209,19 @@ func (c *APIContractCatalog) CanonicalBytes() ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
+// ValidateOpenAPIRoutes requires an explicit empty paths object exactly when
+// the catalog declares an empty route inventory.
+func ValidateOpenAPIRoutes(data []byte, routes []APIContractRoute) error {
+	empty, err := resources.OpenAPIPathsEmpty(data)
+	if err != nil {
+		return err
+	}
+	if routes == nil || empty != (len(routes) == 0) {
+		return fmt.Errorf("catalog routes disagree with OpenAPI paths")
+	}
+	return nil
+}
+
 func APIContractDigest(data []byte) string {
 	digest := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(digest[:])
@@ -256,6 +269,11 @@ func ValidatePackageAPIContracts(moduleDir string, manifest *PackageManifest, ca
 		}
 		if digest := APIContractDigest(data); digest != endpoint.Digest {
 			return fmt.Errorf("%w: contract file %q digest %s does not match catalog digest %s", ErrContract, endpoint.Path, digest, endpoint.Digest)
+		}
+		if endpoint.Kind == APIContractKindOpenAPI {
+			if err := ValidateOpenAPIRoutes(data, endpoint.Routes); err != nil {
+				return fmt.Errorf("%w: %s: %v", ErrContract, endpoint.Path, err)
+			}
 		}
 	}
 	return nil
