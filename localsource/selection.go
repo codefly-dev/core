@@ -1,5 +1,14 @@
 // Package localsource identifies the independent Git checkouts selected for
 // a local development run. A collection need not itself be a Git repository.
+//
+// Discover considers visible, direct child checkouts and ignores those with
+// no remotes. Each remaining checkout must have a unique GitHub origin and
+// be on the requested branch. Directory names never establish identity,
+// and an empty selection is an error.
+//
+// Find requires a selected checkout. GoWorkspace requires local declarations
+// for dependencies under selected GitHub owners. Other dependencies without
+// a selected module follow normal Go resolution.
 package localsource
 
 import (
@@ -90,6 +99,9 @@ func Discover(ctx context.Context, root, branch string) (*Selection, error) {
 			return nil, err
 		}
 		repo, err := inspect(ctx, dir, branch)
+		if errors.Is(err, errNoRemotes) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -100,10 +112,12 @@ func Discover(ctx context.Context, root, branch string) (*Selection, error) {
 		s.Checkouts = append(s.Checkouts, repo)
 	}
 	if len(s.Checkouts) == 0 {
-		return nil, fmt.Errorf("no Git checkouts directly under %s", abs)
+		return nil, fmt.Errorf("no Git checkouts with a GitHub origin directly under %s", abs)
 	}
 	return s, nil
 }
+
+var errNoRemotes = errors.New("checkout has no remotes")
 
 func inspect(ctx context.Context, dir, branch string) (Checkout, error) {
 	read := func(args ...string) (string, error) {
@@ -118,6 +132,18 @@ func inspect(ctx context.Context, dir, branch string) (Checkout, error) {
 	}
 	raw, err := read("config", "--get", "remote.origin.url")
 	if err != nil {
+		// A missing key (exit 1) alone doesn't prove this is a valid
+		// checkout with no remotes. Another remote still requires origin.
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			remotes, listErr := read("remote")
+			if listErr != nil {
+				return Checkout{}, listErr
+			}
+			if remotes == "" {
+				return Checkout{}, errNoRemotes
+			}
+		}
 		return Checkout{}, err
 	}
 	repo := originRepository(raw)
