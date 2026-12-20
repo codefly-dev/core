@@ -38,6 +38,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"path"
 	"regexp"
 	"slices"
@@ -95,6 +96,10 @@ func (stats *Stats) Validate() error {
 	if stats.Schema != SchemaV1 {
 		return fmt.Errorf("%w: schema %q (this reader reads %q)", ErrInvalid, stats.Schema, SchemaV1)
 	}
+	if stats.Languages == nil {
+		return fmt.Errorf("%w: languages must be a list", ErrInvalid)
+	}
+	remaining := math.MaxInt
 	previous := ""
 	for _, language := range stats.Languages {
 		switch {
@@ -104,8 +109,14 @@ func (stats *Stats) Validate() error {
 			return fmt.Errorf("%w: languages are listed once each, sorted by name; %q follows %q", ErrInvalid, language.Language, previous)
 		case language.Handwritten < 0 || language.Generated < 0 || language.Tests < 0:
 			return fmt.Errorf("%w: %s has a negative count", ErrInvalid, language.Language)
-		case language.Handwritten+language.Generated+language.Tests == 0:
+		case language.Handwritten == 0 && language.Generated == 0 && language.Tests == 0:
 			return fmt.Errorf("%w: %s counts no line; a language with nothing counted is left out", ErrInvalid, language.Language)
+		}
+		for _, count := range [...]int{language.Handwritten, language.Generated, language.Tests} {
+			if count > remaining {
+				return fmt.Errorf("%w: total line count exceeds %d", ErrInvalid, math.MaxInt)
+			}
+			remaining -= count
 		}
 		previous = language.Language
 	}

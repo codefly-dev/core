@@ -1,16 +1,19 @@
 # Source statistics
 
-`sourcestats` counts the lines of code in a source tree and says how many of
-them a person wrote. It is the one implementation of
+`sourcestats` counts the lines of code in a source tree and separates production,
+test and generated lines. It is the one implementation of
 `codefly/source-stats/v1`: the figure a release carries so that whoever
 installs it can see its size without having its source.
 
-## What core does, and what it does not do yet
+## Release and display
 
-Core counts a tree and validates a count. **Nothing calls it yet**: no
-command counts a unit when it is packaged, no manifest carries the figure and
-no host shows it. Those belong to the CLI, the host's manifest library and the
-host.
+Core counts a tree and validates its size. A measured empty tree has an
+empty `languages` list. A missing or null list is invalid, as is a total
+across all languages and categories that exceeds the reader's maximum `int`.
+The planned CLI and host dependency graph can use these counts when the delivery library supports
+`source_stats`. A missing measurement stays unknown. Summing distinct
+components describes the size of their source trees. It cannot tell you how
+much work an integration saved or which lines executed.
 
 ## The figure
 
