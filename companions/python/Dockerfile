@@ -15,7 +15,7 @@
 ARG CODEFLY_BASE_IMAGE=ghcr.io/codefly-dev/codefly:0.0.11
 FROM ${CODEFLY_BASE_IMAGE} AS codeflybase
 
-FROM python:3.14.10-alpine3.24@sha256:cfe4b5079e5852da965ae14f74a6e2b137ece05b918d27c575fb70de3c85db2b
+FROM python:3.15.3-alpine3.24@sha256:8dd93c7c85ffa0a934cdbc771f47a0ed90866abb0a0a06ecc3a158764db1d9f1
 
 # Re-install alpine dev tools so the python companion's runtime carries
 # the same toolbox as the codefly base. Dropped from the list:
