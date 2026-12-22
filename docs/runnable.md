@@ -371,10 +371,21 @@ already carries — is derived with **no runnable option at all**
 (`runnable.OperationForMethod`, `runnable.DefaultOperation`). Its effect is
 derived from both required actions (`requires`) and optional actions
 (`carries`). A method that can write on some calls defaults to a mutation.
-Optional permissions never expand the derived invoke scopes. An explicit
-read-only effect or a read implied by `RECOVERY_RECOMPUTE` conflicts with
-any non-read action in either list, even if the operation requests only read
-scopes. `any_checked_caller` alone cannot imply a read, but it names no
+Optional permissions never expand the derived invoke scopes. A read implied
+by `RECOVERY_RECOMPUTE` conflicts with any non-read action in either list.
+The same check applies to explicit reads with one narrow exception for
+stateless gRPC computation.
+
+An owner may explicitly declare both `EFFECT_READ_ONLY` and
+`RECOVERY_RECOMPUTE` on a synchronous computation gated by execution
+permissions. Every required and carried scope must have exactly one action,
+`run` or `execute`. There must be at least one requirement. The fixed invoke
+scopes must equal the required scopes in declaration order. Carried scopes
+stay optional. This excludes scope slots, any-checked-caller policies and
+receipt lookups. The owner must verify that repeating the computation cannot
+persist changes. Tool publication still needs an explicit owner selection.
+
+`any_checked_caller` alone cannot imply a read, but it names no
 actions that would contradict an explicit read.
 
 | Required and optional actions | Effect | Recovery | Authority | Attempts |
