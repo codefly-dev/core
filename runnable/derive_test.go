@@ -482,6 +482,10 @@ func TestExecutionGatesOnExplicitStatelessCalls(t *testing.T) {
 		valid             bool
 	}{
 		{name: "execution and run", requires: []requirement{exec, run}, valid: true},
+		{name: "reordered gates", requires: []requirement{exec, run}, change: func(o *runnablev1.Operation) {
+			o.InvokeScopes[0], o.InvokeScopes[1] = o.InvokeScopes[1], o.InvokeScopes[0]
+		}},
+		{name: "submitted", requires: []requirement{exec}, change: func(o *runnablev1.Operation) { o.Completion = basev1.RunnableExecution_COMPLETION_SUBMIT }},
 		{name: "run alone", requires: []requirement{run}, valid: true},
 		{name: "missing effect", requires: []requirement{exec}, change: func(o *runnablev1.Operation) { o.Tool.Effect = 0 }},
 		{name: "different resource", requires: []requirement{exec}, change: func(o *runnablev1.Operation) { o.InvokeScopes[0].ResourceKind = "others" }},
@@ -530,6 +534,32 @@ func TestExecutionGatesOnExplicitStatelessCalls(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, runnablev1.ToolExposure_EFFECT_MUTATION, spec.Tool.Effect)
 		require.Equal(t, basev1.RunnableExecution_RECOVERY_RECEIPT, spec.Recovery)
+	}
+}
+
+func TestExecutionGatesDoNotExposeAReceiptLookup(t *testing.T) {
+	for _, name := range []string{"LookupText", "LookupApplyText"} {
+		t.Run(name, func(t *testing.T) {
+			lookup := hopMethod(t, hopPolicyFile(t), name, false, requirement{"jobs", []string{"run"}})
+			read := declaredOperation()
+			read.LookupMethod, read.LookupScopes = "", nil
+			read.InvokeScopes = []*basev1.WorkScopeV1{scope("jobs", nil, "run")}
+			read.Recovery = basev1.RunnableExecution_RECOVERY_RECOMPUTE
+			read.Tool = exposedTool()
+			read.Tool.Effect = runnablev1.ToolExposure_EFFECT_READ_ONLY
+			proto.SetExtension(lookup.Options, runnablev1.E_Operation, read)
+
+			write := declaredOperation()
+			if name == "LookupApplyText" {
+				write.LookupMethod = "" // The sibling name alone marks this lookup.
+			}
+			apply := operationMethod("ApplyText", lookup.GetInputType(), lookup.GetOutputType(), write)
+			spec := ingestion(nil, apply)
+			spec.services[0].Method = []*descriptorpb.MethodDescriptorProto{apply, lookup}
+			_, _, err := runnable.PackageFromMethod(hopFilesFor(t, spec), ingestLocation(), ingestOwner(), "/documents.ingest.v1.IngestionService/"+name)
+			require.ErrorIs(t, err, runnable.ErrInvalid)
+			require.ErrorContains(t, err, "receipt lookup")
+		})
 	}
 }
 

@@ -381,8 +381,9 @@ An owner may explicitly declare both `EFFECT_READ_ONLY` and
 permissions. Every required and carried scope must have exactly one action,
 `run` or `execute`. There must be at least one requirement. The fixed invoke
 scopes must equal the required scopes in declaration order. Carried scopes
-stay optional. This excludes scope slots, any-checked-caller policies and
-receipt lookups. The owner must verify that repeating the computation cannot
+stay optional. This excludes scope slots and any-checked-caller policies.
+The computation can neither declare a receipt lookup nor serve as one for
+a sibling operation. The owner must verify that repeating the computation cannot
 persist changes. Tool publication still needs an explicit owner selection.
 
 `any_checked_caller` alone cannot imply a read, but it names no

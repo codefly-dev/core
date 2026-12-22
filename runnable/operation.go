@@ -324,9 +324,13 @@ func OperationForMethod(files *protoregistry.Files, method protoreflect.MethodDe
 			return nil, true, err
 		}
 	}
-	if authority != nil && spec.Tool.GetEffect() == runnablev1.ToolExposure_EFFECT_READ_ONLY &&
-		!authority.onlyReadActions() && !(explicitTool && spec.matchesExecutionGates(authority)) {
-		return nil, true, fmt.Errorf("%w: %s declares a read but requires or carries non-read permissions", ErrInvalid, spec.Method)
+	if authority != nil && spec.Tool.GetEffect() == runnablev1.ToolExposure_EFFECT_READ_ONLY && !authority.onlyReadActions() {
+		if !explicitTool || !spec.matchesExecutionGates(authority) {
+			return nil, true, fmt.Errorf("%w: %s declares a read but requires or carries non-read permissions", ErrInvalid, spec.Method)
+		}
+		if lookup := receiptLookupOf(method); lookup != "" {
+			return nil, true, fmt.Errorf("%w: %s is the receipt lookup of %s and cannot declare a stateless computation", ErrInvalid, spec.Method, lookup)
+		}
 	}
 	return spec, true, nil
 }
