@@ -317,16 +317,47 @@ func OperationForMethod(files *protoregistry.Files, method protoreflect.MethodDe
 		return nil, true, declaredErr
 	}
 	spec.Declared = true
-	if spec.Tool == nil {
+	explicitTool := spec.Tool != nil
+	if !explicitTool {
 		spec.Tool = DefaultTool(method, spec.EffectiveRecovery(), authority)
 		if err = spec.Validate(); err != nil {
 			return nil, true, err
 		}
 	}
 	if authority != nil && spec.Tool.GetEffect() == runnablev1.ToolExposure_EFFECT_READ_ONLY && !authority.onlyReadActions() {
-		return nil, true, fmt.Errorf("%w: %s declares a read but requires or carries non-read permissions", ErrInvalid, spec.Method)
+		if !explicitTool || !spec.matchesExecutionGates(authority) {
+			return nil, true, fmt.Errorf("%w: %s declares a read but requires or carries non-read permissions", ErrInvalid, spec.Method)
+		}
+		if lookup := receiptLookupOf(method); lookup != "" {
+			return nil, true, fmt.Errorf("%w: %s is the receipt lookup of %s and cannot declare a stateless computation", ErrInvalid, spec.Method, lookup)
+		}
 	}
 	return spec, true, nil
+}
+
+// A stateless call can require permission to execute without persisting
+// an effect. Only an owner-declared read with recomputation may make that
+// claim. Never promote a carried permission to a required invoke scope.
+func (s *OperationSpec) matchesExecutionGates(a *Authority) bool {
+	if s.Recovery != basev1.RunnableExecution_RECOVERY_RECOMPUTE ||
+		a.AnyCheckedCaller || len(s.RequiredScopeSlots) != 0 ||
+		len(a.Requires) == 0 || len(a.Requires) != len(s.InvokeScopes) {
+		return false
+	}
+	for _, scopes := range [][]*basev1.WorkScopeV1{a.Requires, a.Carries} {
+		for _, gate := range scopes {
+			actions := gate.GetActions()
+			if len(actions) != 1 || (actions[0] != "run" && actions[0] != "execute") {
+				return false
+			}
+		}
+	}
+	for i, gate := range a.Requires {
+		if !proto.Equal(gate, s.InvokeScopes[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // defaultSpec is a default derivation, reporting it as not declared.

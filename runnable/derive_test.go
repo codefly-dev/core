@@ -471,3 +471,110 @@ func TestExplicitReadMustAgreeWithAuthority(t *testing.T) {
 		})
 	}
 }
+
+func TestExecutionGatesOnExplicitStatelessCalls(t *testing.T) {
+	exec := requirement{"tasks", []string{"execute"}}
+	run := requirement{"jobs", []string{"run"}}
+	for _, tc := range []struct {
+		name              string
+		requires, carries []requirement
+		change            func(*runnablev1.Operation)
+		valid             bool
+	}{
+		{name: "execution and run", requires: []requirement{exec, run}, valid: true},
+		{name: "reordered gates", requires: []requirement{exec, run}, change: func(o *runnablev1.Operation) {
+			o.InvokeScopes[0], o.InvokeScopes[1] = o.InvokeScopes[1], o.InvokeScopes[0]
+		}},
+		{name: "submitted", requires: []requirement{exec}, change: func(o *runnablev1.Operation) { o.Completion = basev1.RunnableExecution_COMPLETION_SUBMIT }},
+		{name: "run alone", requires: []requirement{run}, valid: true},
+		{name: "missing effect", requires: []requirement{exec}, change: func(o *runnablev1.Operation) { o.Tool.Effect = 0 }},
+		{name: "different resource", requires: []requirement{exec}, change: func(o *runnablev1.Operation) { o.InvokeScopes[0].ResourceKind = "others" }},
+		{name: "additional resource id", requires: []requirement{exec}, change: func(o *runnablev1.Operation) { o.InvokeScopes[0].ResourceIds = []string{"one"} }},
+		{name: "inferred effect", requires: []requirement{exec}, change: func(o *runnablev1.Operation) { o.Tool = nil }},
+		{name: "receipt", requires: []requirement{exec}, change: func(o *runnablev1.Operation) { o.Recovery = basev1.RunnableExecution_RECOVERY_RECEIPT }},
+		{name: "optional write", requires: []requirement{exec}, carries: []requirement{{"records", []string{"write"}}}},
+		{name: "optional execution", requires: []requirement{exec}, carries: []requirement{run}, valid: true},
+		{name: "optional execution promoted", requires: []requirement{exec}, carries: []requirement{run}, change: func(o *runnablev1.Operation) { o.InvokeScopes = append(o.InvokeScopes, scope("jobs", nil, "run")) }},
+		{name: "mixed actions", requires: []requirement{{"jobs", []string{"run", "write"}}}},
+		{name: "other action", requires: []requirement{{"jobs", []string{"start"}}}},
+		{name: "extra scope", requires: []requirement{exec}, change: func(o *runnablev1.Operation) { o.InvokeScopes = append(o.InvokeScopes, scope("records", nil, "write")) }},
+		{name: "missing gate", requires: []requirement{exec, run}, change: func(o *runnablev1.Operation) { o.InvokeScopes = o.InvokeScopes[:1] }},
+		{name: "different action", requires: []requirement{exec}, change: func(o *runnablev1.Operation) { o.InvokeScopes[0].Actions = []string{"run"} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			method := hopMethodWithCarries(t, hopPolicyFile(t), "ApplyText", false, tc.requires, tc.carries)
+			o := declaredOperation()
+			o.LookupMethod, o.LookupScopes, o.InvokeScopes = "", nil, nil
+			for _, r := range tc.requires {
+				o.InvokeScopes = append(o.InvokeScopes, scope(r.kind, nil, r.actions...))
+			}
+			o.Recovery = basev1.RunnableExecution_RECOVERY_RECOMPUTE
+			o.Tool = exposedTool()
+			o.Tool.Effect = runnablev1.ToolExposure_EFFECT_READ_ONLY
+			if tc.change != nil {
+				tc.change(o)
+			}
+			proto.SetExtension(method.Options, runnablev1.E_Operation, o)
+			_, spec, err := runnable.PackageFromMethod(hopFiles(t, method), ingestLocation(), ingestOwner(), applyText)
+			if !tc.valid {
+				require.ErrorIs(t, err, runnable.ErrInvalid)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, runnablev1.ToolExposure_EFFECT_READ_ONLY, spec.Tool.Effect)
+			require.Len(t, spec.InvokeScopes, len(o.InvokeScopes))
+			for i, want := range o.InvokeScopes {
+				require.True(t, proto.Equal(want, spec.InvokeScopes[i]))
+			}
+		})
+	}
+	for _, optional := range [][]requirement{nil, {{"records", []string{"write"}}}} {
+		method := hopMethodWithCarries(t, hopPolicyFile(t), "ApplyText", false, []requirement{exec, run}, optional)
+		_, spec, err := runnable.PackageFromMethod(hopFiles(t, method), ingestLocation(), ingestOwner(), applyText)
+		require.NoError(t, err)
+		require.Equal(t, runnablev1.ToolExposure_EFFECT_MUTATION, spec.Tool.Effect)
+		require.Equal(t, basev1.RunnableExecution_RECOVERY_RECEIPT, spec.Recovery)
+	}
+}
+
+func TestExecutionGatesDoNotExposeAReceiptLookup(t *testing.T) {
+	for _, name := range []string{"LookupText", "LookupApplyText"} {
+		t.Run(name, func(t *testing.T) {
+			lookup := hopMethod(t, hopPolicyFile(t), name, false, requirement{"jobs", []string{"run"}})
+			read := declaredOperation()
+			read.LookupMethod, read.LookupScopes = "", nil
+			read.InvokeScopes = []*basev1.WorkScopeV1{scope("jobs", nil, "run")}
+			read.Recovery = basev1.RunnableExecution_RECOVERY_RECOMPUTE
+			read.Tool = exposedTool()
+			read.Tool.Effect = runnablev1.ToolExposure_EFFECT_READ_ONLY
+			proto.SetExtension(lookup.Options, runnablev1.E_Operation, read)
+
+			write := declaredOperation()
+			if name == "LookupApplyText" {
+				write.LookupMethod = "" // The sibling name alone marks this lookup.
+			}
+			apply := operationMethod("ApplyText", lookup.GetInputType(), lookup.GetOutputType(), write)
+			spec := ingestion(nil, apply)
+			spec.services[0].Method = []*descriptorpb.MethodDescriptorProto{apply, lookup}
+			_, _, err := runnable.PackageFromMethod(hopFilesFor(t, spec), ingestLocation(), ingestOwner(), "/documents.ingest.v1.IngestionService/"+name)
+			require.ErrorIs(t, err, runnable.ErrInvalid)
+			require.ErrorContains(t, err, "receipt lookup")
+		})
+	}
+}
+
+func TestDeclaredWriteKeepsReceiptRecovery(t *testing.T) {
+	method := hopMethodWithCarries(t, hopPolicyFile(t), "ApplyText", false, []requirement{{"documents", []string{"write"}}}, nil)
+	o := declaredOperation()
+	o.LookupMethod = ""
+	o.InvokeScopes[0].Actions = []string{"write", "read"}
+	o.Tool = exposedTool()
+	o.Tool.Effect = runnablev1.ToolExposure_EFFECT_MUTATION
+	o.Recovery = basev1.RunnableExecution_RECOVERY_RECEIPT
+	proto.SetExtension(method.Options, runnablev1.E_Operation, o)
+	_, spec, err := runnable.PackageFromMethod(hopFiles(t, method), ingestLocation(), ingestOwner(), applyText)
+	require.NoError(t, err)
+	require.Equal(t, o.Tool.Effect, spec.Tool.Effect)
+	require.Equal(t, o.Recovery, spec.Recovery)
+	require.True(t, proto.Equal(o.LookupScopes[0], spec.LookupScopes[0]))
+}
